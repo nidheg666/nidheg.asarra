@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Drawing;
@@ -729,6 +730,7 @@ namespace ElectronFuseAsarTool
         public string Path;
         public JNode Node;
         public long Offset;
+        public long OldOffset;
         public long Size;
         public bool Unpacked;
     }
@@ -839,6 +841,16 @@ namespace ElectronFuseAsarTool
         }
     }
 
+    sealed class MatchHit
+    {
+        public int Position;
+        public int LineStart;
+        public int LineEnd;
+        public int LineNumber;
+        public string LineText;
+        public string Snippet;
+    }
+
     sealed class AsarMatch
     {
         public AsarEntry Entry;
@@ -935,15 +947,6 @@ namespace ElectronFuseAsarTool
             AsarSearchResult result = new AsarSearchResult();
             if (string.IsNullOrEmpty(query)) return result;
 
-            byte[] needle = Encoding.UTF8.GetBytes(query);
-            bool ignoreCase = !caseSensitive;
-
-            bool asciiOnly = true;
-            for (int i = 0; i < query.Length; i++)
-            {
-                if (query[i] > 127) { asciiOnly = false; break; }
-            }
-
             for (int f = 0; f < archive.Files.Count; f++)
             {
                 if (result.Matches.Count >= maxMatches) { result.Truncated = true; break; }
@@ -960,43 +963,72 @@ namespace ElectronFuseAsarTool
 
                 result.FilesScanned++;
 
-                int linePos = 0;
-                int lineNo = 1;
-                int found = 0;
-
-                if (ignoreCase && !asciiOnly)
+                List<MatchHit> hits = FindMatchesInData(data, query, caseSensitive, maxPerFile);
+                for (int i = 0; i < hits.Count && result.Matches.Count < maxMatches; i++)
                 {
-                    string text = Encoding.UTF8.GetString(data);
-                    int charFrom = 0;
-                    int bytesAt = 0;
-                    while (found < maxPerFile && result.Matches.Count < maxMatches)
-                    {
-                        int idx = text.IndexOf(query, charFrom, StringComparison.OrdinalIgnoreCase);
-                        if (idx < 0) break;
-
-                        bytesAt += Encoding.UTF8.GetByteCount(text.Substring(charFrom, idx - charFrom));
-                        charFrom = idx + query.Length;
-
-                        AddMatch(result.Matches, entry, data, bytesAt, ref linePos, ref lineNo, query);
-                        found++;
-                    }
-                }
-                else
-                {
-                    int index = IndexOfBytes(data, data.Length, needle, 0, ignoreCase);
-                    while (index >= 0 && found < maxPerFile && result.Matches.Count < maxMatches)
-                    {
-                        AddMatch(result.Matches, entry, data, index, ref linePos, ref lineNo, query);
-                        found++;
-                        index = IndexOfBytes(data, data.Length, needle, index + 1, ignoreCase);
-                    }
+                    AsarMatch match = new AsarMatch();
+                    match.Entry = entry;
+                    match.Position = hits[i].Position;
+                    match.LineStart = hits[i].LineStart;
+                    match.LineEnd = hits[i].LineEnd;
+                    match.LineNumber = hits[i].LineNumber;
+                    match.LineText = hits[i].LineText;
+                    match.Snippet = hits[i].Snippet;
+                    result.Matches.Add(match);
                 }
             }
             return result;
         }
 
-        static void AddMatch(List<AsarMatch> list, AsarEntry entry, byte[] data, int position,
-                             ref int linePos, ref int lineNo, string query)
+        public static List<MatchHit> FindMatchesInData(byte[] data, string query, bool caseSensitive, int maxPerFile)
+        {
+            List<MatchHit> hits = new List<MatchHit>();
+            if (string.IsNullOrEmpty(query) || data == null || data.Length == 0) return hits;
+
+            byte[] needle = Encoding.UTF8.GetBytes(query);
+            bool ignoreCase = !caseSensitive;
+
+            bool asciiOnly = true;
+            for (int i = 0; i < query.Length; i++)
+            {
+                if (query[i] > 127) { asciiOnly = false; break; }
+            }
+
+            int linePos = 0;
+            int lineNo = 1;
+            int found = 0;
+
+            if (ignoreCase && !asciiOnly)
+            {
+                string text = Encoding.UTF8.GetString(data);
+                int charFrom = 0;
+                int bytesAt = 0;
+                while (found < maxPerFile)
+                {
+                    int idx = text.IndexOf(query, charFrom, StringComparison.OrdinalIgnoreCase);
+                    if (idx < 0) break;
+
+                    bytesAt += Encoding.UTF8.GetByteCount(text.Substring(charFrom, idx - charFrom));
+                    charFrom = idx + query.Length;
+
+                    hits.Add(MakeHit(data, bytesAt, ref linePos, ref lineNo, query));
+                    found++;
+                }
+            }
+            else
+            {
+                int index = IndexOfBytes(data, data.Length, needle, 0, ignoreCase);
+                while (index >= 0 && found < maxPerFile)
+                {
+                    hits.Add(MakeHit(data, index, ref linePos, ref lineNo, query));
+                    found++;
+                    index = IndexOfBytes(data, data.Length, needle, index + 1, ignoreCase);
+                }
+            }
+            return hits;
+        }
+
+        static MatchHit MakeHit(byte[] data, int position, ref int linePos, ref int lineNo, string query)
         {
             int lineStart, lineEnd;
             LineBounds(data, position, out lineStart, out lineEnd);
@@ -1007,15 +1039,14 @@ namespace ElectronFuseAsarTool
                 linePos++;
             }
 
-            AsarMatch match = new AsarMatch();
-            match.Entry = entry;
-            match.Position = position;
-            match.LineStart = lineStart;
-            match.LineEnd = lineEnd;
-            match.LineNumber = lineNo;
-            match.LineText = Encoding.UTF8.GetString(data, lineStart, Math.Max(0, lineEnd - lineStart));
-            match.Snippet = MakeSnippet(match.LineText, query);
-            list.Add(match);
+            MatchHit hit = new MatchHit();
+            hit.Position = position;
+            hit.LineStart = lineStart;
+            hit.LineEnd = lineEnd;
+            hit.LineNumber = lineNo;
+            hit.LineText = Encoding.UTF8.GetString(data, lineStart, Math.Max(0, lineEnd - lineStart));
+            hit.Snippet = MakeSnippet(hit.LineText, query);
+            return hit;
         }
 
         static string MakeSnippet(string line, string query)
@@ -1235,6 +1266,41 @@ namespace ElectronFuseAsarTool
             return best;
         }
 
+        public static bool UsesCrLf(string text)
+        {
+            return text.IndexOf("\r\n", StringComparison.Ordinal) >= 0;
+        }
+
+        public static string ForEditor(string text, bool crlf)
+        {
+            return crlf ? text : text.Replace("\n", "\r\n");
+        }
+
+        public static string FromEditor(string text, bool crlf)
+        {
+            return crlf ? text : text.Replace("\r\n", "\n");
+        }
+
+        public static BlockInfo ComputeBlock(byte[] data, int position, int lineStart, int lineEnd,
+                                             bool auto, int context)
+        {
+            if (auto) return DetectBlock(data, position, lineStart, lineEnd);
+
+            int ctxStart, ctxEnd;
+            ContextBounds(data, lineStart, lineEnd, context, out ctxStart, out ctxEnd);
+
+            int lines = 1;
+            for (int k = ctxStart; k < ctxEnd && k < data.Length; k++)
+                if (data[k] == (byte)'\n') lines++;
+
+            BlockInfo block = new BlockInfo();
+            block.Start = ctxStart;
+            block.End = ctxEnd;
+            block.Kind = "фрагмент ±" + context;
+            block.Lines = lines;
+            return block;
+        }
+
         public static void ContextBounds(byte[] data, int lineStart, int lineEnd, int context,
                                          out int start, out int end)
         {            start = lineStart;
@@ -1309,6 +1375,14 @@ namespace ElectronFuseAsarTool
                 groups.Add(g);
             }
 
+            target.Node.Set("size", JNode.Num(newContent.Length));
+            target.Size = newContent.Length;
+            UpdateIntegrity(target.Node, newContent);
+
+            for (int i = 0; i < groups.Count; i++)
+                for (int j = 0; j < groups[i].Count; j++)
+                    groups[i][j].OldOffset = groups[i][j].Offset;
+
             long position = 0;
             for (int g = 0; g < groups.Count; g++)
             {
@@ -1322,10 +1396,6 @@ namespace ElectronFuseAsarTool
                 }
                 position += size;
             }
-
-            target.Node.Set("size", JNode.Num(newContent.Length));
-            target.Size = newContent.Length;
-            UpdateIntegrity(target.Node, newContent);
 
             byte[] json = Encoding.UTF8.GetBytes(Json2.Serialize(archive.Root));
             int pad = (4 - (json.Length % 4)) % 4;
@@ -1364,7 +1434,7 @@ namespace ElectronFuseAsarTool
                         }
                         if (first.Size <= 0) continue;
 
-                        src.Position = oldContentStart + first.Offset;
+                        src.Position = oldContentStart + first.OldOffset;
                         long left = first.Size;
                         byte[] buffer = new byte[256 * 1024];
                         while (left > 0)
@@ -1416,6 +1486,149 @@ namespace ElectronFuseAsarTool
                     byte[] chunk = new byte[len];
                     Buffer.BlockCopy(content, offset, chunk, 0, len);
                     blocks.Items.Add(JNode.Str(Core.Sha256Hex(chunk)));
+                }
+            }
+        }
+    }
+
+    sealed class FolderMatch
+    {
+        public string Path;
+        public int Position;
+        public int LineStart;
+        public int LineEnd;
+        public int LineNumber;
+        public string LineText;
+        public string Snippet;
+        public int ContextStart;
+        public int ContextEnd;
+    }
+
+    sealed class FolderSearchResult
+    {
+        public List<FolderMatch> Matches = new List<FolderMatch>();
+        public int FilesScanned;
+        public int SkippedBig;
+        public int SkippedBinary;
+        public int SkippedByExt;
+        public int SkippedUnreadable;
+        public bool Truncated;
+
+        public string SkipNote()
+        {
+            List<string> parts = new List<string>();
+            if (SkippedBig > 0) parts.Add("больших файлов " + SkippedBig);
+            if (SkippedBinary > 0) parts.Add("двоичных " + SkippedBinary);
+            if (SkippedUnreadable > 0) parts.Add("нечитаемых " + SkippedUnreadable);
+            if (SkippedByExt > 0) parts.Add("не по расширению " + SkippedByExt);
+            return parts.Count == 0 ? "" : "пропущено: " + string.Join(", ", parts.ToArray());
+        }
+    }
+
+    static class FolderSearch
+    {
+        static readonly string[] Extensions = new string[]
+        {
+            ".js", ".cjs", ".mjs", ".jsx", ".ts", ".tsx",
+            ".json", ".md", ".txt", ".yml", ".yaml", ".html", ".css"
+        };
+
+        public static bool IsTextCandidate(string path)
+        {
+            string ext = Path.GetExtension(path).ToLowerInvariant();
+            for (int i = 0; i < Extensions.Length; i++)
+                if (Extensions[i] == ext) return true;
+            return false;
+        }
+
+        public static FolderSearchResult Find(string root, string query, bool caseSensitive,
+                                              bool includeNodeModules, int maxMatches, int maxPerFile)
+        {
+            FolderSearchResult result = new FolderSearchResult();
+            if (string.IsNullOrEmpty(query) || string.IsNullOrEmpty(root) || !Directory.Exists(root))
+                return result;
+
+            foreach (string file in Enumerate(root, includeNodeModules))
+            {
+                if (result.Matches.Count >= maxMatches) { result.Truncated = true; break; }
+                if (!IsTextCandidate(file)) { result.SkippedByExt++; continue; }
+
+                long length;
+                try { length = new FileInfo(file).Length; }
+                catch (Exception) { result.SkippedUnreadable++; continue; }
+                if (length > AsarEditor.MaxFileSize) { result.SkippedBig++; continue; }
+
+                byte[] data;
+                try { data = File.ReadAllBytes(file); }
+                catch (Exception) { result.SkippedUnreadable++; continue; }
+                if (data.Length == 0) continue;
+                if (AsarEditor.LooksBinary(data)) { result.SkippedBinary++; continue; }
+
+                result.FilesScanned++;
+
+                List<MatchHit> hits = AsarEditor.FindMatchesInData(data, query, caseSensitive, maxPerFile);
+                for (int i = 0; i < hits.Count && result.Matches.Count < maxMatches; i++)
+                {
+                    FolderMatch match = new FolderMatch();
+                    match.Path = file;
+                    match.Position = hits[i].Position;
+                    match.LineStart = hits[i].LineStart;
+                    match.LineEnd = hits[i].LineEnd;
+                    match.LineNumber = hits[i].LineNumber;
+                    match.LineText = hits[i].LineText;
+                    match.Snippet = hits[i].Snippet;
+                    result.Matches.Add(match);
+                }
+            }
+            return result;
+        }
+
+        public static void ReplaceRange(string path, int start, int end, string newText)
+        {
+            byte[] data = File.ReadAllBytes(path);
+            if (start < 0 || end < start || end > data.Length)
+                throw new InvalidDataException("Диапазон вышел за пределы файла, повторите поиск.");
+
+            byte[] replacement = Encoding.UTF8.GetBytes(newText);
+            byte[] updated = new byte[data.Length - (end - start) + replacement.Length];
+            Buffer.BlockCopy(data, 0, updated, 0, start);
+            Buffer.BlockCopy(replacement, 0, updated, start, replacement.Length);
+            Buffer.BlockCopy(data, end, updated, start + replacement.Length, data.Length - end);
+
+            File.WriteAllBytes(path, updated);
+        }
+
+        static IEnumerable<string> Enumerate(string root, bool includeNodeModules)
+        {
+            Stack<string> stack = new Stack<string>();
+            stack.Push(root);
+
+            while (stack.Count > 0)
+            {
+                string dir = stack.Pop();
+
+                string[] files;
+                try { files = Directory.GetFiles(dir); }
+                catch (Exception) { continue; }
+                for (int i = 0; i < files.Length; i++) yield return files[i];
+
+                string[] dirs;
+                try { dirs = Directory.GetDirectories(dir); }
+                catch (Exception) { continue; }
+
+                for (int i = 0; i < dirs.Length; i++)
+                {
+                    DirectoryInfo info;
+                    try { info = new DirectoryInfo(dirs[i]); }
+                    catch (Exception) { continue; }
+
+                    if ((info.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+
+                    string name = info.Name;
+                    if (!includeNodeModules && string.Equals(name, "node_modules", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (string.Equals(name, ".git", StringComparison.OrdinalIgnoreCase)) continue;
+
+                    stack.Push(dirs[i]);
                 }
             }
         }
@@ -1932,6 +2145,25 @@ namespace ElectronFuseAsarTool
         readonly Label editStatus;
         readonly TabPage searchPage;
 
+        readonly TabPage folderPage;
+        readonly TextBox folderRoot;
+        readonly TextBox folderQuery;
+        readonly CheckBox folderCase;
+        readonly CheckBox folderNodeModules;
+        readonly Label folderInfo;
+        readonly ListView folderList;
+        readonly Label fEditTarget;
+        readonly TextBox fEditBox;
+        readonly CheckBox fAuto;
+        readonly NumericUpDown fContext;
+        readonly Button fSave;
+        readonly Label fStatus;
+
+        FolderMatch fCurrent;
+        string fCachedPath;
+        byte[] fCachedData;
+        string fOriginalText;
+
         ElectronBinary bin;
         string asarForWrite;
         string asarForWriteHash;
@@ -1941,6 +2173,8 @@ namespace ElectronFuseAsarTool
         AsarEntry cachedEntry;
         byte[] cachedData;
         string originalEditText;
+        bool asarCrlf;
+        bool folderCrlf;
         readonly bool debugMode;
 
         public MainForm(string initialPath, bool debug)
@@ -1948,8 +2182,8 @@ namespace ElectronFuseAsarTool
             debugMode = debug;
             Text = "Electron Fuses + ASAR Integrity";
             Font = new Font("Segoe UI", 9F);
-            ClientSize = new Size(960, 780);
-            MinimumSize = new Size(820, 620);
+            ClientSize = new Size(980, 820);
+            MinimumSize = new Size(840, 700);
             StartPosition = FormStartPosition.CenterScreen;
 
             fuseChecks = new CheckBox[Fuses.Names.Length];
@@ -2075,6 +2309,10 @@ namespace ElectronFuseAsarTool
             fusePage.Controls.Add(fusesScroll);
             fusePage.Controls.Add(fuseButtons);
             fusePage.Controls.Add(fusesHeader);
+            fusePage.Controls.Add(MakeHint(
+                "Fuses — предохранители Electron. Включённые проверки (целостность asar, запрет загрузки из папки, " +
+                "запрет NODE_OPTIONS и отладочных аргументов) делают приложение устойчивее к подмене кода; " +
+                "RunAsNode наоборот позволяет исполнить произвольный JS. Меняются только байты состояний — размер exe не меняется."));
 
             TabPage asarPage = new TabPage("ASAR integrity");
             asarPage.Padding = new Padding(14);
@@ -2134,6 +2372,10 @@ namespace ElectronFuseAsarTool
             asarPage.Controls.Add(grid);
             asarPage.Controls.Add(asarNote);
             asarPage.Controls.Add(asarButtons);
+            asarPage.Controls.Add(MakeHint(
+                "Хэш SHA-256 от заголовка app.asar, записанный в exe в ресурс INTEGRITY/ELECTRONASAR. " +
+                "Electron сверяет его при старте, если включён fuse EnableEmbeddedAsarIntegrityValidation: при несовпадении " +
+                "приложение не запустится. Можно посчитать хэш другого asar и записать его в exe."));
 
             searchPage = new TabPage("Поиск в asar");
             searchPage.Padding = new Padding(10);
@@ -2328,10 +2570,214 @@ namespace ElectronFuseAsarTool
             searchPage.Controls.Add(listPanel);
             searchPage.Controls.Add(editPanel);
             searchPage.Controls.Add(searchGrid);
+            searchPage.Controls.Add(MakeHint(
+                "Поиск текста внутри app.asar и правка без распаковки. Клик по совпадению выделяет блок — " +
+                "шаблонную строку или {…} — и его можно править целиком. Сохранение пересобирает архив: " +
+                "оффсеты и хэши файлов пересчитываются, поэтому после правки обновите хэш в exe."));
 
             tabs.TabPages.Add(fusePage);
             tabs.TabPages.Add(asarPage);
             tabs.TabPages.Add(searchPage);
+
+            folderPage = new TabPage("Поиск в папке");
+            folderPage.Padding = new Padding(10);
+
+            TableLayoutPanel folderGrid = new TableLayoutPanel();
+            folderGrid.Dock = DockStyle.Top;
+            folderGrid.Height = 74;
+            folderGrid.ColumnCount = 5;
+            folderGrid.RowCount = 2;
+            folderGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 84));
+            folderGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            folderGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 152));
+            folderGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 160));
+            folderGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 104));
+            folderGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+            folderGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+
+            Label folderCaption = new Label();
+            folderCaption.Text = "папка:";
+            folderCaption.Dock = DockStyle.Fill;
+            folderCaption.TextAlign = ContentAlignment.MiddleLeft;
+
+            folderRoot = new TextBox();
+            folderRoot.ReadOnly = true;
+            folderRoot.Dock = DockStyle.Fill;
+            folderRoot.Margin = new Padding(0, 4, 8, 4);
+            folderRoot.Font = new Font("Consolas", 9F);
+
+            Button chooseFolder = new Button();
+            chooseFolder.Text = "Выбрать папку…";
+            chooseFolder.Dock = DockStyle.Fill;
+            chooseFolder.Margin = new Padding(0, 2, 0, 2);
+            chooseFolder.Click += delegate { PickFolder(); };
+
+            folderGrid.Controls.Add(folderCaption, 0, 0);
+            folderGrid.Controls.Add(folderRoot, 1, 0);
+            folderGrid.Controls.Add(chooseFolder, 2, 0);
+            folderGrid.SetColumnSpan(chooseFolder, 3);
+
+            Label folderQueryCaption = new Label();
+            folderQueryCaption.Text = "параметр:";
+            folderQueryCaption.Dock = DockStyle.Fill;
+            folderQueryCaption.TextAlign = ContentAlignment.MiddleLeft;
+
+            folderQuery = new TextBox();
+            folderQuery.Dock = DockStyle.Fill;
+            folderQuery.Margin = new Padding(0, 4, 8, 4);
+            folderQuery.Font = new Font("Consolas", 9F);
+            folderQuery.Text = "Jurisdiction and legal compliance";
+            folderQuery.KeyDown += delegate(object sender, KeyEventArgs e)
+            {
+                if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; RunFolderSearch(); }
+            };
+
+            folderNodeModules = new CheckBox();
+            folderNodeModules.Text = "node_modules";
+            folderNodeModules.Dock = DockStyle.Fill;
+            folderNodeModules.Margin = new Padding(4, 2, 4, 2);
+
+            folderCase = new CheckBox();
+            folderCase.Text = "учитывать регистр";
+            folderCase.Dock = DockStyle.Fill;
+            folderCase.Margin = new Padding(4, 2, 4, 2);
+
+            Button folderFind = new Button();
+            folderFind.Text = "Найти";
+            folderFind.Dock = DockStyle.Fill;
+            folderFind.Margin = new Padding(0, 2, 0, 2);
+            folderFind.Click += delegate { RunFolderSearch(); };
+
+            folderGrid.Controls.Add(folderQueryCaption, 0, 1);
+            folderGrid.Controls.Add(folderQuery, 1, 1);
+            folderGrid.Controls.Add(folderNodeModules, 2, 1);
+            folderGrid.Controls.Add(folderCase, 3, 1);
+            folderGrid.Controls.Add(folderFind, 4, 1);
+
+            Panel folderListPanel = new Panel();
+            folderListPanel.Dock = DockStyle.Fill;
+            folderListPanel.Padding = new Padding(0, 6, 0, 6);
+
+            folderInfo = new Label();
+            folderInfo.Dock = DockStyle.Top;
+            folderInfo.Height = 24;
+            folderInfo.TextAlign = ContentAlignment.MiddleLeft;
+            folderInfo.Text = "Папка не выбрана.";
+            folderInfo.ForeColor = SystemColors.GrayText;
+
+            folderList = new ListView();
+            folderList.Dock = DockStyle.Fill;
+            folderList.View = View.Details;
+            folderList.FullRowSelect = true;
+            folderList.MultiSelect = false;
+            folderList.HideSelection = false;
+            folderList.Columns.Add("Файл", 280);
+            folderList.Columns.Add("Строка", 66);
+            folderList.Columns.Add("Фрагмент", 490);
+            folderList.SelectedIndexChanged += delegate { OnFolderMatchSelected(); };
+
+            folderListPanel.Controls.Add(folderList);
+            folderListPanel.Controls.Add(folderInfo);
+
+            Panel fEditPanel = new Panel();
+            fEditPanel.Dock = DockStyle.Bottom;
+            fEditPanel.Height = 182;
+
+            TableLayoutPanel fHeader = new TableLayoutPanel();
+            fHeader.Dock = DockStyle.Top;
+            fHeader.Height = 26;
+            fHeader.ColumnCount = 5;
+            fHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            fHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 58F));
+            fHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 20F));
+            fHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 52F));
+            fHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 52F));
+
+            fEditTarget = new Label();
+            fEditTarget.Dock = DockStyle.Fill;
+            fEditTarget.TextAlign = ContentAlignment.MiddleLeft;
+            fEditTarget.Text = "Строка не выбрана — выберите совпадение в списке.";
+            fEditTarget.ForeColor = SystemColors.GrayText;
+
+            fAuto = new CheckBox();
+            fAuto.Text = "авто";
+            fAuto.Checked = true;
+            fAuto.Dock = DockStyle.Fill;
+            fAuto.Margin = new Padding(0, 2, 4, 2);
+            fAuto.CheckedChanged += delegate
+            {
+                fContext.Enabled = !fAuto.Checked;
+                if (fCurrent != null) OnFolderMatchSelected();
+            };
+
+            Label fPlusMinus = new Label();
+            fPlusMinus.Text = "±";
+            fPlusMinus.Dock = DockStyle.Fill;
+            fPlusMinus.TextAlign = ContentAlignment.MiddleLeft;
+
+            fContext = new NumericUpDown();
+            fContext.Minimum = 0;
+            fContext.Maximum = 300;
+            fContext.Value = 6;
+            fContext.Dock = DockStyle.Fill;
+            fContext.Margin = new Padding(0, 4, 0, 4);
+            fContext.TextAlign = HorizontalAlignment.Center;
+            fContext.Enabled = false;
+            fContext.ValueChanged += delegate { OnFolderMatchSelected(); };
+
+            Label fContextCaption = new Label();
+            fContextCaption.Text = "строк";
+            fContextCaption.Dock = DockStyle.Fill;
+            fContextCaption.TextAlign = ContentAlignment.MiddleLeft;
+
+            fHeader.Controls.Add(fEditTarget, 0, 0);
+            fHeader.Controls.Add(fAuto, 1, 0);
+            fHeader.Controls.Add(fPlusMinus, 2, 0);
+            fHeader.Controls.Add(fContext, 3, 0);
+            fHeader.Controls.Add(fContextCaption, 4, 0);
+
+            fEditBox = new TextBox();
+            fEditBox.Dock = DockStyle.Fill;
+            fEditBox.Multiline = true;
+            fEditBox.ScrollBars = ScrollBars.Both;
+            fEditBox.WordWrap = false;
+            fEditBox.Font = new Font("Consolas", 9F);
+            fEditBox.Enabled = false;
+
+            Panel fButtons = new Panel();
+            fButtons.Dock = DockStyle.Bottom;
+            fButtons.Height = 44;
+
+            fSave = new Button();
+            fSave.Text = "Сохранить в файл";
+            fSave.Width = 180;
+            fSave.Height = 32;
+            fSave.Top = 8;
+            fSave.Left = 0;
+            fSave.Enabled = false;
+            fSave.Click += delegate { SaveFolderEdit(true); };
+
+            fStatus = new Label();
+            fStatus.AutoSize = true;
+            fStatus.Left = 196;
+            fStatus.Top = 16;
+            fStatus.ForeColor = SystemColors.GrayText;
+
+            fButtons.Controls.Add(fSave);
+            fButtons.Controls.Add(fStatus);
+
+            fEditPanel.Controls.Add(fEditBox);
+            fEditPanel.Controls.Add(fButtons);
+            fEditPanel.Controls.Add(fHeader);
+
+            folderPage.Controls.Add(folderListPanel);
+            folderPage.Controls.Add(fEditPanel);
+            folderPage.Controls.Add(folderGrid);
+            folderPage.Controls.Add(MakeHint(
+                "То же для распакованных копий: resources\\app, backup\\app, app.asar.unpacked. Полезно, когда приложение " +
+                "грузится из папки или нужно поправить копию рядом с архивом. Файл перезаписывается напрямую, архив не трогается."));
+
+            tabs.TabPages.Add(folderPage);
 
             status = new Label();
             status.Dock = DockStyle.Bottom;
@@ -2357,8 +2803,18 @@ namespace ElectronFuseAsarTool
             if (!string.IsNullOrEmpty(initialPath)) LoadExe(initialPath);
         }
 
-        static Label AddRow(TableLayoutPanel grid, string caption, string value)
+        static Label MakeHint(string text)
         {
+            Label hint = new Label();
+            hint.Dock = DockStyle.Top;
+            hint.Height = 62;
+            hint.Padding = new Padding(2, 4, 2, 6);
+            hint.ForeColor = Color.FromArgb(88, 96, 106);
+            hint.Text = text;
+            return hint;
+        }
+
+        static Label AddRow(TableLayoutPanel grid, string caption, string value)        {
             Label cap = new Label();
             cap.Text = caption;
             cap.Dock = DockStyle.Fill;
@@ -2457,6 +2913,16 @@ namespace ElectronFuseAsarTool
                 {
                     string nearAsar = Core.DefaultAsarPath(path);
                     if (File.Exists(nearAsar)) OpenSearchArchive(nearAsar);
+                }
+                if (string.IsNullOrEmpty(folderRoot.Text))
+                {
+                    string resources = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path)), "resources");
+                    if (Directory.Exists(resources))
+                    {
+                        folderRoot.Text = resources;
+                        folderInfo.Text = "Папка: " + resources;
+                        folderInfo.ForeColor = SystemColors.ControlText;
+                    }
                 }
                 SetStatus("Файл загружен", SystemColors.ControlText);
             }
@@ -2803,6 +3269,8 @@ namespace ElectronFuseAsarTool
             editTarget.ForeColor = SystemColors.ControlText;
 
             originalEditText = Encoding.UTF8.GetString(data, ctxStart, Math.Max(0, ctxEnd - ctxStart));
+            asarCrlf = AsarEditor.UsesCrLf(originalEditText);
+            originalEditText = AsarEditor.ForEditor(originalEditText, asarCrlf);
             editBox.Text = originalEditText;
             editBox.Enabled = true;
             saveEdit.Enabled = true;
@@ -2823,8 +3291,8 @@ namespace ElectronFuseAsarTool
         {
             if (searchArchive == null || currentMatch == null) return "нет выбранного совпадения";
 
-            string newText = editBox.Text;
-            if (newText == originalEditText)
+            string newText = AsarEditor.FromEditor(editBox.Text, asarCrlf);
+            if (editBox.Text == originalEditText)
             {
                 editStatus.Text = "Текст не изменился.";
                 return "не изменилось";
@@ -3141,6 +3609,218 @@ namespace ElectronFuseAsarTool
             }
         }
 
+        void PickFolder()
+        {
+            using (FolderBrowserDialog dlg = new FolderBrowserDialog())
+            {
+                dlg.Description = "Выберите папку с распакованным приложением";
+                dlg.ShowNewFolderButton = false;
+                if (Directory.Exists(folderRoot.Text)) dlg.SelectedPath = folderRoot.Text;
+                else if (bin != null)
+                {
+                    string resources = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(bin.Path)), "resources");
+                    if (Directory.Exists(resources)) dlg.SelectedPath = resources;
+                }
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+
+                folderRoot.Text = dlg.SelectedPath;
+                folderInfo.Text = "Папка: " + dlg.SelectedPath;
+                folderInfo.ForeColor = SystemColors.ControlText;
+                ResetFolderEditor();
+            }
+        }
+
+        void ResetFolderEditor()
+        {
+            fCurrent = null;
+            fEditTarget.Text = "Строка не выбрана — выберите совпадение в списке.";
+            fEditTarget.ForeColor = SystemColors.GrayText;
+            fEditBox.Text = "";
+            fEditBox.Enabled = false;
+            fSave.Enabled = false;
+            fStatus.Text = "";
+        }
+
+        byte[] ReadFolderCached(string path)
+        {
+            if (string.Equals(fCachedPath, path, StringComparison.OrdinalIgnoreCase) && fCachedData != null)
+                return fCachedData;
+
+            byte[] data = File.ReadAllBytes(path);
+            fCachedPath = path;
+            fCachedData = data;
+            return data;
+        }
+
+        void RunFolderSearch()
+        {
+            string root = folderRoot.Text;
+            string query = folderQuery.Text.Trim();
+
+            if (string.IsNullOrEmpty(root) || !Directory.Exists(root))
+            {
+                MessageBox.Show(this, "Сначала выберите папку.", "Поиск",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            if (query.Length == 0) return;
+
+            Cursor previous = Cursor;
+            Cursor = Cursors.WaitCursor;
+            try
+            {
+                DateTime started = DateTime.Now;
+                FolderSearchResult found = FolderSearch.Find(root, query, folderCase.Checked,
+                                                              folderNodeModules.Checked, 3000, 400);
+
+                folderList.BeginUpdate();
+                folderList.Items.Clear();
+                for (int i = 0; i < found.Matches.Count; i++)
+                {
+                    FolderMatch m = found.Matches[i];
+                    string shown = m.Path;
+                    if (shown.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+                        shown = shown.Substring(root.Length).TrimStart('\\', '/');
+
+                    ListViewItem item = new ListViewItem(shown);
+                    item.SubItems.Add(m.LineNumber.ToString());
+                    item.SubItems.Add(m.Snippet);
+                    item.Tag = m;
+                    folderList.Items.Add(item);
+                }
+                folderList.EndUpdate();
+
+                string note = found.SkipNote();
+                folderInfo.Text = (found.Matches.Count == 0
+                    ? "Ничего не найдено по запросу «" + query + "»."
+                    : "Найдено: " + found.Matches.Count +
+                      (found.Truncated ? " (показаны первые 3000)" : "")) +
+                    (note.Length > 0 ? "   " + note + "." : "") +
+                    "   просмотрено файлов: " + found.FilesScanned +
+                    ", " + Math.Round((DateTime.Now - started).TotalSeconds, 1) + " c";
+                folderInfo.ForeColor = found.Matches.Count == 0
+                    ? Color.FromArgb(180, 80, 0)
+                    : SystemColors.ControlText;
+
+                fCachedPath = null;
+                fCachedData = null;
+                ResetFolderEditor();
+
+                Write("Папка: поиск «" + query + "» — " + found.Matches.Count + " совпадений" +
+                      (note.Length > 0 ? ", " + note : ""));
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "Ошибка поиска: " + ex.Message, "Ошибка",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                Cursor = previous;
+            }
+        }
+
+        void OnFolderMatchSelected()
+        {
+            if (folderList.SelectedItems.Count == 0)
+            {
+                ResetFolderEditor();
+                return;
+            }
+
+            FolderMatch m = (FolderMatch)folderList.SelectedItems[0].Tag;
+
+            byte[] data;
+            try { data = ReadFolderCached(m.Path); }
+            catch (Exception ex)
+            {
+                fCurrent = null;
+                fEditBox.Enabled = false;
+                fSave.Enabled = false;
+                fStatus.Text = "Файл не читается: " + ex.Message;
+                fStatus.ForeColor = Color.Firebrick;
+                return;
+            }
+
+            BlockInfo block = AsarEditor.ComputeBlock(data, m.Position, m.LineStart, m.LineEnd,
+                                                     fAuto.Checked, (int)fContext.Value);
+            fCurrent = m;
+            m.ContextStart = block.Start;
+            m.ContextEnd = block.End;
+
+            fEditTarget.Text = m.Path + " : строка " + m.LineNumber;
+            fEditTarget.ForeColor = SystemColors.ControlText;
+
+            fOriginalText = Encoding.UTF8.GetString(data, block.Start, Math.Max(0, block.End - block.Start));
+            folderCrlf = AsarEditor.UsesCrLf(fOriginalText);
+            fOriginalText = AsarEditor.ForEditor(fOriginalText, folderCrlf);
+            fEditBox.Text = fOriginalText;
+            fEditBox.Enabled = true;
+            fSave.Enabled = true;
+            fStatus.Text = "Блок: " + block.Kind + ", строк " + block.Lines + " — правится весь фрагмент.";
+            fStatus.ForeColor = SystemColors.GrayText;
+        }
+
+        string SaveFolderEdit(bool interactive)
+        {
+            if (fCurrent == null) return "нет выбранного совпадения";
+            if (fEditBox.Text == fOriginalText)
+            {
+                fStatus.Text = "Текст не изменился.";
+                return "не изменилось";
+            }
+
+            if (interactive)
+            {
+                DialogResult answer = MessageBox.Show(this,
+                    "Сохранить правку в файл?\n\n" + fCurrent.Path +
+                    " : строка " + fCurrent.LineNumber + "\n" + fStatus.Text + "\n\n" +
+                    "Файл будет перезаписан на диске. Если приложение загружает код из app.asar, " +
+                    "эта копия может им не использоваться.",
+                    "Сохранение в файл", MessageBoxButtons.OKCancel, MessageBoxIcon.Warning);
+                if (answer != DialogResult.OK) return "отменено";
+            }
+
+            fSave.Enabled = false;
+            Cursor previous = Cursor;
+            Cursor = Cursors.WaitCursor;
+            try
+            {
+                string path = fCurrent.Path;
+                FolderSearch.ReplaceRange(path, fCurrent.ContextStart, fCurrent.ContextEnd,
+                                          AsarEditor.FromEditor(fEditBox.Text, folderCrlf));
+
+                fCachedPath = null;
+                fCachedData = null;
+                fOriginalText = fEditBox.Text;
+                fStatus.Text = "Записано: " + path;
+                fStatus.ForeColor = Color.FromArgb(0, 120, 60);
+                SetStatus("Файл сохранён", Color.FromArgb(0, 120, 60));
+                Write("Папка: изменён " + path);
+
+                RunFolderSearch();
+                return "OK: " + path;
+            }
+            catch (Exception ex)
+            {
+                fSave.Enabled = true;
+                fStatus.Text = "Ошибка записи";
+                fStatus.ForeColor = Color.Firebrick;
+                Write("Папка: ошибка записи — " + ex.Message);
+                if (interactive)
+                {
+                    MessageBox.Show(this, "Не удалось сохранить: " + ex.Message +
+                        "\n\nПроверьте, что файл не занят и доступен для записи.", "Ошибка",
+                        MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+                return "ошибка: " + ex.Message;
+            }
+            finally
+            {
+                Cursor = previous;
+            }
+        }
+
         string WireText()
         {
             if (bin == null || bin.Wires.Count == 0) return "";
@@ -3182,6 +3862,12 @@ namespace ElectronFuseAsarTool
         {
             TabControl tabs = searchPage.Parent as TabControl;
             if (tabs != null && tabs.SelectedTab != searchPage) tabs.SelectedTab = searchPage;
+        }
+
+        void EnsureFolderTab()
+        {
+            TabControl tabs = folderPage.Parent as TabControl;
+            if (tabs != null && tabs.SelectedTab != folderPage) tabs.SelectedTab = folderPage;
         }
 
         string SelectIndex(int index)
@@ -3249,6 +3935,44 @@ namespace ElectronFuseAsarTool
                     return "editorLen=" + editBox.Text.Length;
                 case "save":
                     return SaveEdit(false);
+                case "openfolder":
+                    EnsureFolderTab();
+                    folderRoot.Text = GetParam(query, "path");
+                    folderInfo.Text = "Папка: " + folderRoot.Text;
+                    folderInfo.ForeColor = SystemColors.ControlText;
+                    ResetFolderEditor();
+                    return folderInfo.Text;
+                case "fsearch":
+                    EnsureFolderTab();
+                    if (GetParam(query, "path").Length > 0) folderRoot.Text = GetParam(query, "path");
+                    folderQuery.Text = GetParam(query, "q");
+                    folderCase.Checked = GetParam(query, "case") == "1";
+                    folderNodeModules.Checked = GetParam(query, "nm") == "1";
+                    RunFolderSearch();
+                    return folderInfo.Text + "\nmatches=" + folderList.Items.Count;
+                case "fselect":
+                    {
+                        EnsureFolderTab();
+                        int index;
+                        if (!int.TryParse(GetParam(query, "i"), out index)) index = 0;
+                        if (index < 0 || index >= folderList.Items.Count) return "нет индекса " + index;
+                        folderList.Items[index].Selected = true;
+                        OnFolderMatchSelected();
+                        if (fCurrent == null) return "не выбрано";
+                        return "file=" + fCurrent.Path +
+                               "\nline=" + fCurrent.LineNumber +
+                               "\nblock=" + fStatus.Text +
+                               "\nstart=" + fCurrent.ContextStart +
+                               "\nend=" + fCurrent.ContextEnd +
+                               "\neditorLen=" + fEditBox.Text.Length;
+                    }
+                case "ftext":
+                    return fEditBox.Text;
+                case "fsettext":
+                    fEditBox.Text = body == null ? "" : body;
+                    return "editorLen=" + fEditBox.Text.Length;
+                case "fsave":
+                    return SaveFolderEdit(false);
                 case "quit":
                     Application.Exit();
                     return "bye";

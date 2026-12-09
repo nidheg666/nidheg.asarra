@@ -28,6 +28,29 @@
   .wrap { max-width: 940px; margin: 0 auto; }
   h1 { font-size: 21px; margin: 0 0 6px; font-weight: 600; letter-spacing: -.2px; }
   .sub { color: var(--muted); margin: 0 0 24px; font-size: 13px; }
+  .hint { color: var(--muted); font-size: 12.5px; line-height: 1.55; margin: 0 0 16px; }
+  .hint code { color: var(--accent); }
+  .tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 16px; }
+  .tab { background: var(--panel); border: 1px solid var(--line); color: var(--muted); padding: 8px 14px; border-radius: 8px; cursor: pointer; font: inherit; font-size: 13px; }
+  .tab:hover { color: var(--text); }
+  .tab.active { background: #1f6feb; border-color: #1f6feb; color: #fff; }
+  .tab-page { display: none; }
+  .tab-page.active { display: block; }
+  .list { margin-top: 12px; border: 1px solid var(--line); border-radius: 8px; max-height: 280px; overflow-y: auto; }
+  .row-item { display: grid; grid-template-columns: minmax(160px, 1.2fr) 70px minmax(0, 2fr); gap: 10px; padding: 7px 12px; font-size: 12.5px; border-top: 1px solid var(--line); cursor: pointer; }
+  .row-item:first-child { border-top: none; }
+  .row-item:hover { background: #22272f; }
+  .row-item.sel { background: rgba(31, 111, 235, .18); }
+  .row-item .path { font-family: Consolas, monospace; color: var(--accent); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row-item .ln { color: var(--muted); text-align: right; font-family: Consolas, monospace; }
+  .row-item .frag { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  textarea.editor { width: 100%; min-height: 170px; margin-top: 10px; background: #0f1115; color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font-family: Consolas, monospace; font-size: 12.5px; line-height: 1.45; resize: vertical; }
+  textarea.editor:disabled { opacity: .45; }
+  .num { width: 56px; background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 5px 6px; font: inherit; }
+  input.query { flex: 1 1 240px; min-width: 200px; background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-family: Consolas, monospace; font-size: 13px; }
+  .check { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12.5px; }
+  .log #log { font-family: Consolas, monospace; font-size: 12px; color: var(--muted); max-height: 120px; overflow: auto; white-space: pre-wrap; }
+  .statusbar { margin-top: 4px; color: var(--muted); font-size: 12.5px; }
   code { font-family: Consolas, "Cascadia Mono", monospace; font-size: 12px; color: var(--accent); }
   .panel {
     background: var(--panel);
@@ -158,8 +181,18 @@
   <h1>Electron Fuses</h1>
   <p class="sub">Переключение предохранителей прямо в бинарнике: сигнатура <code>dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX</code>, за ней версия и строка состояний. Размер файла не меняется.</p>
 
+  <nav class="tabs">
+    <button class="tab active" data-tab="fuses">Fuses</button>
+    <button class="tab" data-tab="integrity">ASAR integrity</button>
+    <button class="tab" data-tab="asar">Поиск в asar</button>
+    <button class="tab" data-tab="folder">Поиск в папке</button>
+  </nav>
+
+  <section id="tab-fuses" class="tab-page active">
+
   <div class="panel">
     <h2>Бинарник</h2>
+    <p class="hint">Выберите <code>.exe</code> упакованного Electron-приложения (12-й версии и новее). Утилита находит в файле сигнатуру fuse wire и показывает, какие предохранители включены. На этом шаге файл только читается.</p>
     <div class="row">
       <button id="pick" class="primary">Выбрать .exe</button>
       <div class="file-meta" id="fileMeta">файл не выбран</div>
@@ -171,6 +204,7 @@
 
   <div class="panel">
     <h2>Предохранители</h2>
+    <p class="hint">Переключатели меняют только байты состояний по смещению — размер файла остаётся прежним. Включённые проверки (целостность asar, запрет загрузки из папки, запрет <code>NODE_OPTIONS</code> и аргументов отладчика) усиливают защиту; <code>RunAsNode</code> наоборот позволяет исполнить произвольный JS.</p>
     <div id="fuseList"></div>
     <div class="row" style="margin-top:18px">
       <button id="apply" class="primary" disabled>Применить в файл</button>
@@ -182,7 +216,622 @@
       Правка байтов ломает цифровую подпись Authenticode: Windows может предупредить SmartScreen, антивирус — ругнуться на изменённый файл. Делайте это на своих сборках и храните исходник рядом.
     </div>
   </div>
+
+  <div class="panel">
+    <h2>Что происходит при записи</h2>
+    <p class="hint">
+      Меняется только строка состояний после сигнатуры: <code>0x31</code> — включён, <code>0x30</code> — выключен,
+      <code>0x72</code> — предохранитель удалён в этой версии Electron (переключать бессмысленно), <code>0x90</code> — наследуется.
+      Код приложения и размер файла при этом не трогаются.
+    </p>
+    <p class="hint">
+      Смежный предохранитель <code>EnableEmbeddedAsarIntegrityValidation</code> заставляет Electron сверять SHA-256 заголовка
+      <code>app.asar</code> со значением в exe (ресурс <code>INTEGRITY/ELECTRONASAR</code>) и завершать запуск при несовпадении.
+      Хэш и правку содержимого архива делает десктопная версия — <code>electron-fuses-asar-tool.exe</code>,
+      вкладки «ASAR integrity» и «Поиск в asar» / «Поиск в папке».
+    </p>
+    <p class="hint">
+      Эта HTML-версия умеет только переключать fuses. Открывайте её в Chrome или Edge: запись идёт через доступ к выбранному
+      файлу, который выдаёт браузер.
+    </p>
+  </div>
+  </section>
+
+  <section id="tab-integrity" class="tab-page">
+    <p class="hint">Хэш SHA-256 от заголовка <code>app.asar</code>, записанный в exe в ресурс <code>INTEGRITY/ELECTRONASAR</code>. Electron сверяет его при старте, если включён fuse <code>EnableEmbeddedAsarIntegrityValidation</code>: при несовпадении приложение не запустится. Можно посчитать хэш другого asar и записать его в exe.</p>
+
+    <div class="panel">
+      <h2>Файлы</h2>
+      <div class="row">
+        <button id="intPickExe" class="primary">Выбрать .exe</button>
+        <div class="file-meta" id="intExeMeta">файл не выбран</div>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <button id="intPickAsar">Выбрать .asar</button>
+        <div class="file-meta" id="intAsarMeta">файл не выбран</div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>Ресурс INTEGRITY / ELECTRONASAR</h2>
+      <div class="facts" id="intFacts"></div>
+      <div class="row" style="margin-top:14px">
+        <button id="intCompare" class="primary" disabled>Сверить</button>
+        <button id="intWrite" disabled>Записать хэш в .exe</button>
+      </div>
+      <div class="status" id="intStatus"></div>
+      <div class="warn-box">Запись меняет PE-файл и ломает подпись Authenticode. Новые данные должны укладываться в размер существующего ресурса — хэш всегда одной длины, поэтому обычно укладывается.</div>
+    </div>
+  </section>
+
+  <section id="tab-asar" class="tab-page">
+    <p class="hint">Поиск текста внутри <code>app.asar</code> и правка без распаковки. Клик по совпадению выделяет блок — шаблонную строку или <code>{…}</code> — и его можно править целиком. Сохранение пересобирает архив: оффсеты и хэши файлов пересчитываются, поэтому после правки обновите хэш в exe.</p>
+
+    <div class="panel">
+      <h2>Архив</h2>
+      <div class="row">
+        <button id="asarPick" class="primary">Выбрать .asar</button>
+        <div class="file-meta" id="asarMeta">файл не выбран</div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>Поиск</h2>
+      <div class="row">
+        <input class="query" id="asarQuery" type="text" placeholder="текст или имя параметра">
+        <label class="check"><input type="checkbox" id="asarCase"> учитывать регистр</label>
+        <button id="asarFind" class="primary">Найти</button>
+      </div>
+      <div class="status" id="asarInfo"></div>
+      <div class="list" id="asarList"></div>
+    </div>
+
+    <div class="panel">
+      <h2>Правка</h2>
+      <div class="row">
+        <div class="file-meta" id="asarTarget">Строка не выбрана</div>
+        <label class="check"><input type="checkbox" id="asarAuto" checked> авто</label>
+        <span class="muted">±</span>
+        <input class="num" id="asarCtx" type="number" min="0" max="300" value="6" disabled>
+        <span class="muted">строк</span>
+      </div>
+      <textarea class="editor" id="asarEditor" spellcheck="false" disabled></textarea>
+      <div class="row" style="margin-top:10px">
+        <button id="asarSave" class="primary" disabled>Сохранить в asar</button>
+        <span class="status" id="asarEditStatus"></span>
+      </div>
+    </div>
+  </section>
+
+  <section id="tab-folder" class="tab-page">
+    <p class="hint">То же для распакованных копий: <code>resources\app</code>, <code>backup\app</code>, <code>app.asar.unpacked</code>. Полезно, когда приложение грузится из папки или нужно поправить копию рядом с архивом. Файл перезаписывается напрямую, архив не трогается.</p>
+
+    <div class="panel">
+      <h2>Папка</h2>
+      <div class="row">
+        <button id="folderPick" class="primary">Выбрать папку…</button>
+        <div class="file-meta" id="folderMeta">папка не выбрана</div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>Поиск</h2>
+      <div class="row">
+        <input class="query" id="folderQuery" type="text" value="Jurisdiction and legal compliance" placeholder="текст или имя параметра">
+        <label class="check"><input type="checkbox" id="folderNm"> node_modules</label>
+        <label class="check"><input type="checkbox" id="folderCase"> учитывать регистр</label>
+        <button id="folderFind" class="primary">Найти</button>
+      </div>
+      <div class="status" id="folderInfo"></div>
+      <div class="list" id="folderList"></div>
+    </div>
+
+    <div class="panel">
+      <h2>Правка</h2>
+      <div class="row">
+        <div class="file-meta" id="folderTarget">Строка не выбрана</div>
+        <label class="check"><input type="checkbox" id="folderAuto" checked> авто</label>
+        <span class="muted">±</span>
+        <input class="num" id="folderCtx" type="number" min="0" max="300" value="6" disabled>
+        <span class="muted">строк</span>
+      </div>
+      <textarea class="editor" id="folderEditor" spellcheck="false" disabled></textarea>
+      <div class="row" style="margin-top:10px">
+        <button id="folderSave" class="primary" disabled>Сохранить в файл</button>
+        <span class="status" id="folderEditStatus"></span>
+      </div>
+    </div>
+  </section>
+
+  <div class="panel log">
+    <h2>Журнал</h2>
+    <div id="log"></div>
+  </div>
+  <div class="statusbar" id="statusbar">Готово</div>
 </div>
+
+<script id="core">
+const Core = (() => {
+  const ENC = new TextEncoder();
+  const DEC = new TextDecoder('utf-8');
+
+  const u16 = (b, o) => b[o] | (b[o + 1] << 8);
+  const u32 = (b, o) => ((b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0);
+  const w32 = (b, o, v) => { b[o] = v & 255; b[o + 1] = (v >>> 8) & 255; b[o + 2] = (v >>> 16) & 255; b[o + 3] = (v >>> 24) & 255; };
+
+  async function sha256Hex(bytes) {
+    const digest = await crypto.subtle.digest('SHA-256', bytes);
+    const a = new Uint8Array(digest);
+    let s = '';
+    for (let i = 0; i < a.length; i++) s += a[i].toString(16).padStart(2, '0');
+    return s;
+  }
+
+  /* ---------- fuses ---------- */
+  const SENTINEL = 'dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX';
+  const SENT_BYTES = ENC.encode(SENTINEL);
+
+  function findSentinelsIn(buf, offset, out) {
+    const first = SENT_BYTES[0], n = SENT_BYTES.length;
+    let i = 0;
+    while (i <= buf.length - n) {
+      if (buf[i] !== first) { i++; continue; }
+      let ok = true;
+      for (let k = 1; k < n; k++) if (buf[i + k] !== SENT_BYTES[k]) { ok = false; break; }
+      if (ok) { out.push(offset + i); i += n; } else i++;
+    }
+  }
+
+  function wireFromBytes(buf, pos) {
+    const version = buf[pos + SENT_BYTES.length];
+    const length = buf[pos + SENT_BYTES.length + 1];
+    const wirePos = pos + SENT_BYTES.length + 2;
+    return { version, length, wirePos, states: buf.subarray(wirePos, wirePos + length) };
+  }
+
+  /* ---------- PE resources ---------- */
+  async function readAt(reader, start, len) {
+    if (reader.bytes) return reader.bytes.subarray(start, start + len);
+    return new Uint8Array(await reader.file.slice(start, start + len).arrayBuffer());
+  }
+
+  async function peParse(reader) {
+    const dos = await readAt(reader, 0, 0x40);
+    if (dos[0] !== 0x4d || dos[1] !== 0x5a) throw new Error('это не PE-файл');
+    const peOff = u32(dos, 0x3c);
+    const coff = await readAt(reader, peOff, 24);
+    if (!(coff[0] === 0x50 && coff[1] === 0x45)) throw new Error('нет сигнатуры PE');
+    const numSections = u16(coff, 6);
+    const sizeOpt = u16(coff, 20);
+    const opt = await readAt(reader, peOff + 24, sizeOpt);
+    const magic = u16(opt, 0);
+    const ddStart = magic === 0x20b ? 112 : 96;
+    const resRva = u32(opt, ddStart + 16);
+    const resSize = u32(opt, ddStart + 20);
+    const secs = await readAt(reader, peOff + 24 + sizeOpt, numSections * 40);
+    const sections = [];
+    for (let i = 0; i < numSections; i++) {
+      const o = i * 40;
+      sections.push({
+        va: u32(secs, o + 12),
+        vsize: u32(secs, o + 8),
+        raw: u32(secs, o + 20),
+        rawSize: u32(secs, o + 16)
+      });
+    }
+    return { peOff, numSections, sizeOpt, magic, sections, resRva, resSize };
+  }
+
+  function rvaToOffset(pe, rva) {
+    for (let i = 0; i < pe.sections.length; i++) {
+      const s = pe.sections[i];
+      const span = Math.max(s.vsize, s.rawSize);
+      if (rva >= s.va && rva < s.va + span) return s.raw + (rva - s.va);
+    }
+    return -1;
+  }
+
+  async function peFindResource(reader, typeName, name) {
+    const pe = await peParse(reader);
+    if (!pe.resRva) return null;
+    const base = rvaToOffset(pe, pe.resRva);
+    if (base < 0) return null;
+
+    async function entriesAt(off) {
+      const hdr = await readAt(reader, base + off, 16);
+      const named = u16(hdr, 12), ids = u16(hdr, 14);
+      const total = named + ids;
+      if (!total) return [];
+      const data = await readAt(reader, base + off + 16, total * 8);
+      const list = [];
+      for (let i = 0; i < total; i++) {
+        const nameField = u32(data, i * 8);
+        const offField = u32(data, i * 8 + 4);
+        list.push({ nameField, subdir: (offField & 0x80000000) !== 0, offset: offField & 0x7fffffff });
+      }
+      return list;
+    }
+
+    async function nameOf(entry) {
+      if (!(entry.nameField & 0x80000000)) return String(entry.nameField);
+      const so = base + (entry.nameField & 0x7fffffff);
+      const lenBuf = await readAt(reader, so, 2);
+      const len = u16(lenBuf, 0);
+      const raw = await readAt(reader, so + 2, len * 2);
+      let s = '';
+      for (let i = 0; i < len; i++) s += String.fromCharCode(u16(raw, i * 2));
+      return s;
+    }
+
+    function same(a, b) { return a.toLowerCase() === b.toLowerCase(); }
+
+    const types = await entriesAt(0);
+    let typeEntry = null;
+    for (const t of types) {
+      if (t.subdir && same(await nameOf(t), typeName)) { typeEntry = t; break; }
+    }
+    if (!typeEntry) return null;
+
+    const names = await entriesAt(typeEntry.offset);
+    let nameEntry = null;
+    for (const n of names) {
+      if (n.subdir && same(await nameOf(n), name)) { nameEntry = n; break; }
+    }
+    if (!nameEntry) return null;
+
+    const langs = await entriesAt(nameEntry.offset);
+    if (!langs.length) return null;
+    const langEntry = langs[0];
+
+    const leaf = await readAt(reader, base + langEntry.offset, 16);
+    const dataRva = u32(leaf, 0);
+    const size = u32(leaf, 4);
+    const dataOffset = rvaToOffset(pe, dataRva);
+    if (dataOffset < 0) return null;
+
+    return {
+      pe,
+      size,
+      dataOffset,
+      sizeFieldOffset: base + langEntry.offset + 4,
+      langId: langEntry.nameField & 0xffff,
+      codePage: u32(leaf, 8)
+    };
+  }
+
+  async function peReadResource(reader, typeName, name) {
+    const res = await peFindResource(reader, typeName, name);
+    if (!res) return null;
+    res.bytes = await readAt(reader, res.dataOffset, res.size);
+    return res;
+  }
+
+  async function pePatchResource(file, res, newBytes) {
+    if (newBytes.length > res.size) {
+      throw new Error('новые данные не помещаются в размер ресурса (' + res.size + ' байт). Используйте десктопную версию.');
+    }
+    const w = await file.createWritable({ keepExistingData: true });
+    await w.write({ type: 'write', position: res.dataOffset, data: newBytes });
+    if (newBytes.length < res.size) {
+      await w.write({ type: 'write', position: res.dataOffset + newBytes.length, data: new Uint8Array(res.size - newBytes.length) });
+    }
+    const sizeField = new Uint8Array(4);
+    w32(sizeField, 0, newBytes.length);
+    await w.write({ type: 'write', position: res.sizeFieldOffset, data: sizeField });
+    await w.close();
+  }
+
+  /* ---------- asar ---------- */
+  function parseAsar(buf) {
+    if (buf.length < 16) throw new Error('файл слишком мал для asar');
+    const pickleSize = u32(buf, 4);
+    if (pickleSize < 8 || 8 + pickleSize > buf.length) throw new Error('заголовок asar повреждён');
+    const jsonLen = u32(buf, 12);
+    if (jsonLen > pickleSize - 8) throw new Error('длина JSON не сходится с pickle');
+    const jsonBytes = buf.subarray(16, 16 + jsonLen);
+    const tree = JSON.parse(DEC.decode(jsonBytes));
+    return { pickleSize, jsonBytes, tree, contentStart: 8 + pickleSize, size: buf.length };
+  }
+
+  function asarEntries(arch) {
+    const out = [];
+    (function walk(node, prefix) {
+      const files = node.files;
+      if (!files) return;
+      const names = Object.keys(files);
+      for (let i = 0; i < names.length; i++) {
+        const name = names[i];
+        const v = files[name];
+        const path = prefix ? prefix + '/' + name : name;
+        if (v.link !== undefined) continue;
+        if (v.files) { walk(v, path); continue; }
+        out.push({
+          path,
+          node: v,
+          size: Number(v.size) || 0,
+          offset: v.offset !== undefined ? parseInt(v.offset, 10) : -1,
+          unpacked: !!v.unpacked
+        });
+      }
+    })(arch.tree, '');
+    return out;
+  }
+
+  function readEntryBytes(buf, arch, entry) {
+    if (entry.unpacked || entry.offset < 0 || !entry.size) return new Uint8Array(0);
+    const start = arch.contentStart + entry.offset;
+    return buf.subarray(start, Math.min(start + entry.size, buf.length));
+  }
+
+  /* ---------- search ---------- */
+  function indexOfBytes(hay, needle, from) {
+    const last = hay.length - needle.length;
+    outer:
+    for (let i = from; i <= last; i++) {
+      if (hay[i] !== needle[0]) continue;
+      for (let k = 1; k < needle.length; k++) {
+        if (hay[i + k] !== needle[k]) continue outer;
+      }
+      return i;
+    }
+    return -1;
+  }
+
+  function makeSnippet(line, query) {
+    const t = line.trim();
+    if (t.length <= 240) return t;
+    const at = t.toLowerCase().indexOf(query.toLowerCase());
+    const from = Math.max(0, at - 90);
+    return (from > 0 ? '…' : '') + t.slice(from, from + 180).trim() + '…';
+  }
+
+  function looksBinary(data) {
+    const limit = Math.min(data.length, 2048);
+    for (let i = 0; i < limit; i++) if (data[i] === 0) return true;
+    return false;
+  }
+
+  function findMatchesInData(data, query, caseSensitive, maxPerFile) {
+    const hits = [];
+    if (!data || !data.length || !query) return hits;
+
+    const needle = ENC.encode(query);
+    const ignoreCase = !caseSensitive;
+    let asciiOnly = true;
+    for (let i = 0; i < query.length; i++) if (query.charCodeAt(i) > 127) { asciiOnly = false; break; }
+
+    let linePos = 0, lineNo = 1;
+
+    function make(pos) {
+      let s = pos;
+      while (s > 0 && data[s - 1] !== 10) s--;
+      let e = pos;
+      while (e < data.length && data[e] !== 10) e++;
+      if (e > s && data[e - 1] === 13) e--;
+      while (linePos < s && linePos < data.length) { if (data[linePos] === 10) lineNo++; linePos++; }
+      const lineText = DEC.decode(data.subarray(s, e));
+      return { position: pos, lineStart: s, lineEnd: e, lineNumber: lineNo, lineText, snippet: makeSnippet(lineText, query) };
+    }
+
+    if (ignoreCase && !asciiOnly) {
+      const text = DEC.decode(data);
+      const lower = text.toLowerCase();
+      const q = query.toLowerCase();
+      let charFrom = 0, bytesAt = 0;
+      while (hits.length < maxPerFile) {
+        const idx = lower.indexOf(q, charFrom);
+        if (idx < 0) break;
+        bytesAt += ENC.encode(text.slice(charFrom, idx)).length;
+        hits.push(make(Math.min(bytesAt, data.length - 1)));
+        charFrom = idx + Math.max(1, query.length);
+        if (charFrom <= idx) charFrom = idx + 1;
+      }
+    } else {
+      let at = indexOfBytes(data, needle, 0);
+      while (at >= 0 && hits.length < maxPerFile) {
+        hits.push(make(at));
+        at = indexOfBytes(data, needle, at + 1);
+      }
+    }
+    return hits;
+  }
+
+  /* ---------- block detection ---------- */
+  function skipString(d, i) {
+    const q = d[i]; i++;
+    while (i < d.length) {
+      if (d[i] === 92) { i += 2; continue; }
+      if (d[i] === q) return i + 1;
+      if (d[i] === 10) return i + 1;
+      i++;
+    }
+    return i;
+  }
+
+  function skipTemplate(d, i) {
+    i++;
+    while (i < d.length) {
+      const c = d[i];
+      if (c === 92) { i += 2; continue; }
+      if (c === 96) return i + 1;
+      if (c === 36 && i + 1 < d.length && d[i + 1] === 123) { i = skipExpression(d, i + 2); continue; }
+      i++;
+    }
+    return i;
+  }
+
+  function skipExpression(d, i) {
+    let depth = 1;
+    while (i < d.length) {
+      const c = d[i];
+      if (c === 39 || c === 34) { i = skipString(d, i); continue; }
+      if (c === 96) { i = skipTemplate(d, i); continue; }
+      if (c === 47 && i + 1 < d.length && d[i + 1] === 47) { i += 2; while (i < d.length && d[i] !== 10) i++; continue; }
+      if (c === 47 && i + 1 < d.length && d[i + 1] === 42) { i += 2; while (i + 1 < d.length && !(d[i] === 42 && d[i + 1] === 47)) i++; i += 2; continue; }
+      if (c === 123) depth++;
+      else if (c === 125) { depth--; if (!depth) return i + 1; }
+      i++;
+    }
+    return i;
+  }
+
+  function lineBounds(data, pos) {
+    let s = pos;
+    while (s > 0 && data[s - 1] !== 10) s--;
+    let e = pos;
+    while (e < data.length && data[e] !== 10) e++;
+    if (e > s && data[e - 1] === 13) e--;
+    return { s, e };
+  }
+
+  function contextBounds(data, lineStart, lineEnd, context) {
+    let start = lineStart;
+    for (let n = 0; n < context && start > 0; n++) {
+      let q = start - 1;
+      while (q > 0 && data[q - 1] !== 10) q--;
+      start = q;
+    }
+    let end = lineEnd;
+    for (let n = 0; n < context; n++) {
+      if (end >= data.length) break;
+      end++;
+      while (end < data.length && data[end] !== 10) end++;
+    }
+    if (end > start && end > 0 && data[end - 1] === 13) end--;
+    return { start, end };
+  }
+
+  function countLines(data, start, end) {
+    let lines = 1;
+    for (let k = start; k < end && k < data.length; k++) if (data[k] === 10) lines++;
+    return lines;
+  }
+
+  function detectBlock(data, position, lineStart, lineEnd) {
+    const templates = [], braces = [], stack = [];
+    let i = 0;
+    while (i < data.length) {
+      const c = data[i];
+      if (c === 47 && i + 1 < data.length && data[i + 1] === 47) { i += 2; while (i < data.length && data[i] !== 10) i++; continue; }
+      if (c === 47 && i + 1 < data.length && data[i + 1] === 42) { i += 2; while (i + 1 < data.length && !(data[i] === 42 && data[i + 1] === 47)) i++; i += 2; continue; }
+      if (c === 39 || c === 34) { i = skipString(data, i); continue; }
+      if (c === 96) { const start = i; const after = skipTemplate(data, i); templates.push([start, Math.min(after - 1, data.length - 1)]); i = after; continue; }
+      if (c === 123) { if (stack.length < 2000000) stack.push(i); i++; continue; }
+      if (c === 125) { if (stack.length) { const start = stack.pop(); braces.push([start, i]); } i++; continue; }
+      i++;
+    }
+
+    let best = null;
+    for (let t = 0; t < templates.length; t++) {
+      const r = templates[t];
+      if (position < r[0] || position > r[1]) continue;
+      if (!best || r[1] - r[0] < best.end - best.start) best = { start: r[0], end: r[1] + 1, kind: 'шаблонная строка' };
+    }
+    if (!best) {
+      for (let b = 0; b < braces.length; b++) {
+        const r = braces[b];
+        if (position < r[0] || position > r[1]) continue;
+        if (!best || r[1] - r[0] < best.end - best.start) best = { start: r[0], end: r[1] + 1, kind: 'блок { }' };
+      }
+    }
+    if (!best) best = { start: lineStart, end: lineEnd, kind: 'строка' };
+
+    if (best.kind !== 'строка' && best.end - best.start > 256 * 1024) {
+      best = { start: lineStart, end: lineEnd, kind: 'строка' };
+    }
+    if (best.kind === 'строка' && best.end - best.start > 64 * 1024) {
+      best = { start: Math.max(0, position - 1500), end: Math.min(data.length, position + 1500), kind: 'окно ±1500 байт (очень длинная строка)' };
+    }
+
+    best.lines = countLines(data, best.start, best.end);
+    return best;
+  }
+
+  function computeBlock(data, position, lineStart, lineEnd, auto, context) {
+    if (auto) return detectBlock(data, position, lineStart, lineEnd);
+    const b = contextBounds(data, lineStart, lineEnd, context);
+    return { start: b.start, end: b.end, kind: 'фрагмент ±' + context, lines: countLines(data, b.start, b.end) };
+  }
+
+  /* ---------- rebuild ---------- */
+  async function updateIntegrity(node, content) {
+    const integ = node.integrity;
+    if (!integ) return;
+    integ.algorithm = 'SHA256';
+    integ.hash = await sha256Hex(content);
+    const bs = Number(integ.blockSize) || 0;
+    if (bs > 0) {
+      const blocks = [];
+      for (let i = 0; i < content.length; i += bs) blocks.push(await sha256Hex(content.subarray(i, Math.min(i + bs, content.length))));
+      integ.blocks = blocks;
+    }
+  }
+
+  async function rebuildAsar(buf, arch, entries, targetPath, newContent) {
+    const target = entries.find(e => e.path === targetPath);
+    if (!target) throw new Error('файл не найден в архиве');
+
+    target.node.size = newContent.length;
+    target.size = newContent.length;
+    await updateIntegrity(target.node, newContent);
+
+    const packed = entries.filter(e => !e.unpacked && e.offset >= 0).slice();
+    packed.sort((a, b) => (a.offset - b.offset) || (a.size - b.size));
+
+    const groups = [];
+    for (const e of packed) {
+      const last = groups[groups.length - 1];
+      if (last && last.oldOffset === e.offset && last.size === e.size) last.items.push(e);
+      else groups.push({ oldOffset: e.offset, size: e.size, items: [e] });
+    }
+
+    let pos = 0;
+    let contentLen = 0;
+    for (const g of groups) {
+      const isTarget = g.items.some(x => x.path === targetPath);
+      const size = isTarget ? newContent.length : g.items[0].size;
+      for (const e of g.items) { e.offset = pos; e.node.offset = String(pos); }
+      pos += size;
+      contentLen += size;
+    }
+
+    const jsonBytes = ENC.encode(JSON.stringify(arch.tree));
+    const pad = (4 - (jsonBytes.length % 4)) % 4;
+    const payload = 4 + jsonBytes.length + pad;
+    const pickle = 4 + payload;
+    const headerLen = 8 + pickle;
+
+    const out = new Uint8Array(headerLen + contentLen);
+    w32(out, 0, 4);
+    w32(out, 4, pickle);
+    w32(out, 8, payload);
+    w32(out, 12, jsonBytes.length);
+    out.set(jsonBytes, 16);
+
+    let at = headerLen;
+    for (const g of groups) {
+      const isTarget = g.items.some(x => x.path === targetPath);
+      if (isTarget) { out.set(newContent, at); at += newContent.length; continue; }
+      const start = arch.contentStart + g.oldOffset;
+      const src = buf.subarray(start, start + g.items[0].size);
+      out.set(src, at);
+      at += src.length;
+    }
+
+    return { bytes: out, headerHash: await sha256Hex(jsonBytes) };
+  }
+
+  return {
+    ENC, DEC, u16, u32, w32, sha256Hex,
+    SENTINEL, SENT_BYTES, findSentinelsIn, wireFromBytes,
+    peParse, peFindResource, peReadResource, pePatchResource,
+    parseAsar, asarEntries, readEntryBytes,
+    findMatchesInData, looksBinary, makeSnippet,
+    detectBlock, contextBounds, computeBlock, lineBounds, countLines,
+    rebuildAsar
+  };
+})();
+</script>
 
 <script>
 const SENTINEL = 'dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX';
@@ -543,6 +1192,483 @@ el('reset').addEventListener('click', () => {
 });
 
 window.__fuses = { findSentinels, scanFile, readWire, SENTINEL_BYTES, ST_ENABLE, ST_DISABLE, WIRE_VERSION_V1 };
+</script>
+
+<script>
+const $ = id => document.getElementById(id);
+const MAX_FILE = 64 * 1024 * 1024;
+const TEXT_EXT = ['.js', '.cjs', '.mjs', '.jsx', '.ts', '.tsx', '.json', '.md', '.txt', '.yml', '.yaml', '.html', '.css'];
+
+const ui = {
+  exeHandle: null, exeFile: null, exeRes: null, integrityEntries: null,
+  asarHandle: null, asarFile: null, asarBuf: null, asarArch: null, asarEntries: null,
+  asarMatches: [], asarSel: -1, asarOriginal: '', asarShown: '', asarCrlf: false,
+  folderRoot: null, folderMatches: [], folderSel: -1, folderOriginal: '', folderShown: '', folderCrlf: false
+};
+
+function log(msg) {
+  const el = $('log');
+  el.textContent += new Date().toLocaleTimeString() + '  ' + msg + '\n';
+  el.scrollTop = el.scrollHeight;
+}
+function setStatus(msg) { $('statusbar').textContent = msg; }
+
+document.querySelectorAll('.tab').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b === btn));
+    document.querySelectorAll('.tab-page').forEach(p => p.classList.toggle('active', p.id === 'tab-' + btn.dataset.tab));
+  });
+});
+
+function addFact(box, label, value) {
+  const d = document.createElement('div');
+  d.className = 'fact';
+  const s = document.createElement('span');
+  s.textContent = label;
+  const v = document.createElement('strong');
+  v.textContent = value;
+  d.appendChild(s);
+  d.appendChild(v);
+  box.appendChild(d);
+}
+
+async function sha256Header(file) {
+  const head = new Uint8Array(await file.slice(0, 16).arrayBuffer());
+  const pickleSize = Core.u32(head, 4);
+  const pickle = new Uint8Array(await file.slice(8, 8 + pickleSize).arrayBuffer());
+  const jsonLen = Core.u32(pickle, 4);
+  const json = pickle.subarray(8, 8 + jsonLen);
+  return { hash: await Core.sha256Hex(json), jsonLen, pickleSize };
+}
+
+/* ---------- вкладка ASAR integrity ---------- */
+async function pickExe() {
+  try {
+    const [h] = await window.showOpenFilePicker({ types: [{ description: 'Приложение', accept: { 'application/octet-stream': ['.exe', '.dll'] } }] });
+    ui.exeHandle = h;
+    ui.exeFile = await h.getFile();
+    $('intExeMeta').textContent = ui.exeFile.name + ' · ' + (ui.exeFile.size / 1048576).toFixed(1) + ' МБ';
+    await readIntegrity();
+  } catch (e) { if (e.name !== 'AbortError') log('Ошибка выбора exe: ' + e.message); }
+}
+
+async function readIntegrity() {
+  const box = $('intFacts');
+  box.innerHTML = '';
+  ui.integrityEntries = null;
+  $('intCompare').disabled = true;
+  $('intWrite').disabled = true;
+
+  if (!ui.exeFile) { $('intStatus').textContent = 'Сначала выберите .exe'; return; }
+
+  try {
+    const res = await Core.peReadResource({ file: ui.exeFile }, 'INTEGRITY', 'ELECTRONASAR');
+    ui.exeRes = res;
+    if (!res) {
+      addFact(box, 'Ресурс', 'не найден');
+      $('intStatus').textContent = res === null ? 'Ресурс INTEGRITY/ELECTRONASAR отсутствует в этом файле' : '';
+      return;
+    }
+    const json = Core.DEC.decode(res.bytes);
+    let entries = [];
+    try { entries = JSON.parse(json); } catch (e) { $('intStatus').textContent = 'JSON ресурса не разобран: ' + e.message; return; }
+    ui.integrityEntries = entries;
+    addFact(box, 'Размер ресурса', res.size + ' байт');
+    addFact(box, 'Язык', String(res.langId));
+    if (entries.length) {
+      addFact(box, 'Запись', entries[0].file || '—');
+      addFact(box, 'Алгоритм', entries[0].alg || '—');
+      addFact(box, 'Хэш в exe', entries[0].value || '—');
+    }
+    $('intCompare').disabled = false;
+    $('intStatus').textContent = entries.length > 1 ? 'В ресурсе ' + entries.length + ' записей' : '';
+  } catch (e) {
+    addFact(box, 'Ошибка', e.message);
+    log('integrity: ' + e.message);
+  }
+}
+
+async function pickAsarForIntegrity() {
+  try {
+    const [h] = await window.showOpenFilePicker({ types: [{ description: 'asar', accept: { 'application/octet-stream': ['.asar'] } }] });
+    const f = await h.getFile();
+    ui.integrityAsar = f;
+    $('intAsarMeta').textContent = f.name + ' · ' + (f.size / 1048576).toFixed(1) + ' МБ';
+    $('intWrite').disabled = !ui.exeRes;
+  } catch (e) { if (e.name !== 'AbortError') log('Ошибка выбора asar: ' + e.message); }
+}
+
+async function compareIntegrity() {
+  if (!ui.exeFile || !ui.integrityEntries) return;
+  const file = ui.integrityAsar || ui.asarFile;
+  if (!file) { $('intStatus').textContent = 'Выберите asar для сверки'; return; }
+  const info = await sha256Header(file);
+  const stored = (ui.integrityEntries[0].value || '').toLowerCase();
+  const match = stored === info.hash;
+  $('intStatus').textContent = 'Хэш заголовка: ' + info.hash + ' — ' + (match ? 'совпадает с ресурсом' : 'НЕ совпадает');
+  log('integrity: ' + (match ? 'хэш совпадает' : 'хэш не совпадает'));
+}
+
+async function writeIntegrity() {
+  const file = ui.integrityAsar || ui.asarFile;
+  if (!ui.exeHandle || !ui.exeRes || !ui.integrityEntries || !file) return;
+
+  const info = await sha256Header(file);
+  const entry = ui.integrityEntries[0];
+  entry.alg = entry.alg || 'SHA256';
+  entry.value = info.hash;
+  if (!entry.file) entry.file = 'resources\\app.asar';
+
+  const bytes = Core.ENC.encode(JSON.stringify(ui.integrityEntries));
+  const ok = confirm('Записать хэш в ' + ui.exeFile.name + '?\n\n' + entry.file + '\n' + info.hash +
+    '\n\nПодпись Authenticode станет недействительной, приложение должно быть закрыто.');
+  if (!ok) return;
+
+  try {
+    await Core.pePatchResource(ui.exeHandle, ui.exeRes, bytes);
+    log('integrity: хэш записан (' + bytes.length + ' байт)');
+    await readIntegrity();
+    $('intStatus').textContent = 'Хэш записан: ' + info.hash;
+    setStatus('Хэш записан в exe');
+  } catch (e) {
+    $('intStatus').textContent = 'Ошибка записи: ' + e.message;
+    log('integrity: ошибка записи — ' + e.message);
+  }
+}
+
+$('intPickExe').addEventListener('click', pickExe);
+$('intPickAsar').addEventListener('click', pickAsarForIntegrity);
+$('intCompare').addEventListener('click', compareIntegrity);
+$('intWrite').addEventListener('click', writeIntegrity);
+
+/* ---------- вкладка поиска в asar ---------- */
+function renderAsarList() {
+  const box = $('asarList');
+  box.innerHTML = '';
+  ui.asarMatches.forEach((m, i) => {
+    const row = document.createElement('div');
+    row.className = 'row-item' + (i === ui.asarSel ? ' sel' : '');
+    const p = document.createElement('div'); p.className = 'path'; p.textContent = m.entry.path;
+    const l = document.createElement('div'); l.className = 'ln'; l.textContent = m.lineNumber;
+    const f = document.createElement('div'); f.className = 'frag'; f.textContent = m.snippet;
+    row.appendChild(p); row.appendChild(l); row.appendChild(f);
+    row.addEventListener('click', () => selectAsarMatch(i));
+    box.appendChild(row);
+  });
+}
+
+async function pickAsar() {
+  try {
+    const [h] = await window.showOpenFilePicker({ types: [{ description: 'asar', accept: { 'application/octet-stream': ['.asar'] } }] });
+    ui.asarHandle = h;
+    ui.asarFile = await h.getFile();
+    $('asarMeta').textContent = ui.asarFile.name + ' · ' + (ui.asarFile.size / 1048576).toFixed(1) + ' МБ';
+    setStatus('Читаю архив…');
+    ui.asarBuf = new Uint8Array(await ui.asarFile.arrayBuffer());
+    ui.asarArch = Core.parseAsar(ui.asarBuf);
+    ui.asarEntries = Core.asarEntries(ui.asarArch);
+    $('asarInfo').textContent = 'Файлов в архиве: ' + ui.asarEntries.length +
+      ', заголовок ' + ui.asarArch.pickleSize + ' байт';
+    log('asar: открыт ' + ui.asarFile.name + ', файлов ' + ui.asarEntries.length);
+    setStatus('Архив открыт');
+  } catch (e) { if (e.name !== 'AbortError') { log('Ошибка: ' + e.message); setStatus('Ошибка'); } }
+}
+
+function runAsarSearch() {
+  const query = $('asarQuery').value.trim();
+  if (!query || !ui.asarBuf) return;
+  const caseSensitive = $('asarCase').checked;
+  const t0 = performance.now();
+  const matches = [];
+  let scanned = 0, big = 0, bin = 0, truncated = false;
+
+  for (const entry of ui.asarEntries) {
+    if (matches.length >= 3000) { truncated = true; break; }
+    if (entry.unpacked) continue;
+    if (entry.size > MAX_FILE) { big++; continue; }
+    const data = Core.readEntryBytes(ui.asarBuf, ui.asarArch, entry);
+    if (!data.length) continue;
+    if (Core.looksBinary(data)) { bin++; continue; }
+    scanned++;
+    const hits = Core.findMatchesInData(data, query, caseSensitive, 400);
+    for (const hit of hits) {
+      if (matches.length >= 3000) { truncated = true; break; }
+      matches.push(Object.assign({ entry }, hit));
+    }
+  }
+
+  ui.asarMatches = matches;
+  ui.asarSel = -1;
+  renderAsarList();
+  const notes = [];
+  if (big) notes.push('больших ' + big);
+  if (bin) notes.push('двоичных ' + bin);
+  $('asarInfo').textContent = 'Найдено: ' + matches.length + (truncated ? ' (показаны первые 3000)' : '') +
+    (notes.length ? '   пропущено: ' + notes.join(', ') : '') +
+    '   просмотрено ' + scanned + ', ' + ((performance.now() - t0) / 1000).toFixed(1) + ' c';
+  log('asar: поиск «' + query + '» — ' + matches.length);
+  resetAsarEditor();
+}
+
+function resetAsarEditor() {
+  ui.asarSel = -1;
+  $('asarTarget').textContent = 'Строка не выбрана — выберите совпадение в списке.';
+  $('asarEditor').value = '';
+  $('asarEditor').disabled = true;
+  $('asarSave').disabled = true;
+  $('asarEditStatus').textContent = '';
+}
+
+function selectAsarMatch(i) {
+  const m = ui.asarMatches[i];
+  if (!m) return;
+  const data = Core.readEntryBytes(ui.asarBuf, ui.asarArch, m.entry);
+  const block = Core.computeBlock(data, m.position, m.lineStart, m.lineEnd, $('asarAuto').checked, Number($('asarCtx').value));
+  m.ctxStart = block.start;
+  m.ctxEnd = block.end;
+  ui.asarSel = i;
+
+  ui.asarOriginal = Core.DEC.decode(data.subarray(block.start, block.end));
+  ui.asarCrlf = ui.asarOriginal.indexOf('\r\n') >= 0;
+  ui.asarShown = ui.asarCrlf ? ui.asarOriginal : ui.asarOriginal.replace(/\n/g, '\r\n');
+
+  $('asarTarget').textContent = m.entry.path + ' : строка ' + m.lineNumber;
+  $('asarEditor').value = ui.asarShown;
+  $('asarEditor').disabled = false;
+  $('asarSave').disabled = false;
+  $('asarEditStatus').textContent = 'Блок: ' + block.kind + ', строк ' + block.lines + ' — правится весь фрагмент.';
+  renderAsarList();
+}
+
+async function maybeUpdateExeHash(hash, asarName) {
+  if (!ui.exeHandle || !ui.exeRes || !ui.integrityEntries) return;
+  const entry = ui.integrityEntries[0];
+  const target = (entry.file || '').split('\\').pop();
+  if (target && asarName && target.toLowerCase() !== asarName.toLowerCase()) return;
+  if (!confirm('Хэш заголовка asar изменился. Обновить ресурс INTEGRITY в ' + ui.exeFile.name + '?')) return;
+  entry.value = hash;
+  const bytes = Core.ENC.encode(JSON.stringify(ui.integrityEntries));
+  await Core.pePatchResource(ui.exeHandle, ui.exeRes, bytes);
+  await readIntegrity();
+  log('integrity: хэш в exe обновлён');
+}
+
+async function saveAsar() {
+  const m = ui.asarMatches[ui.asarSel];
+  if (!m) return;
+  let text = $('asarEditor').value;
+  if (text === ui.asarShown) { $('asarEditStatus').textContent = 'Текст не изменился.'; return; }
+  if (!ui.asarCrlf) text = text.replace(/\r\n/g, '\n');
+
+  if (!confirm('Сохранить правку?\n\n' + m.entry.path + ' : строка ' + m.lineNumber +
+    '\n\nАрхив будет пересобран: сдвинутся оффсеты, пересчитаются размеры и хэши.')) return;
+
+  setStatus('Пересобираю архив…');
+  try {
+    const data = Core.readEntryBytes(ui.asarBuf, ui.asarArch, m.entry);
+    const replacement = Core.ENC.encode(text);
+    const updated = new Uint8Array(data.length - (m.ctxEnd - m.ctxStart) + replacement.length);
+    updated.set(data.subarray(0, m.ctxStart), 0);
+    updated.set(replacement, m.ctxStart);
+    updated.set(data.subarray(m.ctxEnd), m.ctxStart + replacement.length);
+
+    const res = await Core.rebuildAsar(ui.asarBuf, ui.asarArch, ui.asarEntries, m.entry.path, updated);
+
+    const w = await ui.asarHandle.createWritable();
+    await w.write(res.bytes);
+    await w.close();
+
+    ui.asarBuf = res.bytes;
+    ui.asarArch = Core.parseAsar(ui.asarBuf);
+    ui.asarEntries = Core.asarEntries(ui.asarArch);
+    runAsarSearch();
+
+    $('asarEditStatus').textContent = 'Записано';
+    setStatus('Изменения сохранены в asar');
+    log('asar: изменён ' + m.entry.path + ', хэш заголовка ' + res.headerHash);
+    await maybeUpdateExeHash(res.headerHash, ui.asarFile.name);
+  } catch (e) {
+    $('asarEditStatus').textContent = 'Ошибка записи';
+    log('asar: ошибка — ' + e.message);
+    setStatus('Ошибка записи');
+  }
+}
+
+$('asarPick').addEventListener('click', pickAsar);
+$('asarFind').addEventListener('click', runAsarSearch);
+$('asarQuery').addEventListener('keydown', e => { if (e.key === 'Enter') runAsarSearch(); });
+$('asarSave').addEventListener('click', saveAsar);
+$('asarAuto').addEventListener('change', () => {
+  $('asarCtx').disabled = $('asarAuto').checked;
+  if (ui.asarSel >= 0) selectAsarMatch(ui.asarSel);
+});
+$('asarCtx').addEventListener('change', () => { if (ui.asarSel >= 0) selectAsarMatch(ui.asarSel); });
+
+/* ---------- вкладка поиска в папке ---------- */
+function isTextCandidate(path) {
+  const dot = path.lastIndexOf('.');
+  if (dot < 0) return false;
+  return TEXT_EXT.indexOf(path.slice(dot).toLowerCase()) >= 0;
+}
+
+function renderFolderList() {
+  const box = $('folderList');
+  box.innerHTML = '';
+  ui.folderMatches.forEach((m, i) => {
+    const row = document.createElement('div');
+    row.className = 'row-item' + (i === ui.folderSel ? ' sel' : '');
+    const p = document.createElement('div'); p.className = 'path'; p.textContent = m.path;
+    const l = document.createElement('div'); l.className = 'ln'; l.textContent = m.lineNumber;
+    const f = document.createElement('div'); f.className = 'frag'; f.textContent = m.snippet;
+    row.appendChild(p); row.appendChild(l); row.appendChild(f);
+    row.addEventListener('click', () => selectFolderMatch(i));
+    box.appendChild(row);
+  });
+}
+
+async function pickFolder() {
+  try {
+    ui.folderRoot = await window.showDirectoryPicker({ mode: 'readwrite' });
+    $('folderMeta').textContent = ui.folderRoot.name;
+    log('папка: ' + ui.folderRoot.name);
+  } catch (e) { if (e.name !== 'AbortError') log('Ошибка выбора папки: ' + e.message); }
+}
+
+async function runFolderSearch() {
+  const query = $('folderQuery').value.trim();
+  if (!query) return;
+  if (!ui.folderRoot) { $('folderInfo').textContent = 'Сначала выберите папку.'; return; }
+
+  const caseSensitive = $('folderCase').checked;
+  const includeNM = $('folderNm').checked;
+  const t0 = performance.now();
+  const matches = [];
+  let scanned = 0, big = 0, bin = 0, byExt = 0, truncated = false;
+  setStatus('Ищу в папке…');
+
+  async function* walk(dir, path) {
+    for await (const [name, handle] of dir.entries()) {
+      const p = path ? path + '/' + name : name;
+      if (handle.kind === 'file') yield { path: p, handle };
+      else {
+        if (!includeNM && name === 'node_modules') continue;
+        if (name === '.git') continue;
+        yield* walk(handle, p);
+      }
+    }
+  }
+
+  try {
+    for await (const item of walk(ui.folderRoot, '')) {
+      if (matches.length >= 3000) { truncated = true; break; }
+      if (!isTextCandidate(item.path)) { byExt++; continue; }
+      const file = await item.handle.getFile();
+      if (file.size > MAX_FILE) { big++; continue; }
+      const data = new Uint8Array(await file.arrayBuffer());
+      if (!data.length) continue;
+      if (Core.looksBinary(data)) { bin++; continue; }
+      scanned++;
+      const hits = Core.findMatchesInData(data, query, caseSensitive, 400);
+      for (const hit of hits) {
+        if (matches.length >= 3000) { truncated = true; break; }
+        matches.push(Object.assign({ path: item.path, handle: item.handle }, hit));
+      }
+    }
+
+    ui.folderMatches = matches;
+    ui.folderSel = -1;
+    renderFolderList();
+    const notes = [];
+    if (big) notes.push('больших ' + big);
+    if (bin) notes.push('двоичных ' + bin);
+    if (byExt) notes.push('не по расширению ' + byExt);
+    $('folderInfo').textContent = 'Найдено: ' + matches.length + (truncated ? ' (показаны первые 3000)' : '') +
+      (notes.length ? '   пропущено: ' + notes.join(', ') : '') +
+      '   просмотрено ' + scanned + ', ' + ((performance.now() - t0) / 1000).toFixed(1) + ' c';
+    log('папка: поиск «' + query + '» — ' + matches.length);
+    resetFolderEditor();
+    setStatus('Поиск завершён');
+  } catch (e) {
+    $('folderInfo').textContent = 'Ошибка: ' + e.message;
+    log('папка: ошибка — ' + e.message);
+  }
+}
+
+function resetFolderEditor() {
+  ui.folderSel = -1;
+  $('folderTarget').textContent = 'Строка не выбрана — выберите совпадение в списке.';
+  $('folderEditor').value = '';
+  $('folderEditor').disabled = true;
+  $('folderSave').disabled = true;
+  $('folderEditStatus').textContent = '';
+}
+
+async function selectFolderMatch(i) {
+  const m = ui.folderMatches[i];
+  if (!m) return;
+  const file = await m.handle.getFile();
+  const data = new Uint8Array(await file.arrayBuffer());
+  const block = Core.computeBlock(data, m.position, m.lineStart, m.lineEnd, $('folderAuto').checked, Number($('folderCtx').value));
+  m.ctxStart = block.start;
+  m.ctxEnd = block.end;
+  ui.folderSel = i;
+
+  ui.folderOriginal = Core.DEC.decode(data.subarray(block.start, block.end));
+  ui.folderCrlf = ui.folderOriginal.indexOf('\r\n') >= 0;
+  ui.folderShown = ui.folderCrlf ? ui.folderOriginal : ui.folderOriginal.replace(/\n/g, '\r\n');
+
+  $('folderTarget').textContent = m.path + ' : строка ' + m.lineNumber;
+  $('folderEditor').value = ui.folderShown;
+  $('folderEditor').disabled = false;
+  $('folderSave').disabled = false;
+  $('folderEditStatus').textContent = 'Блок: ' + block.kind + ', строк ' + block.lines + ' — правится весь фрагмент.';
+  renderFolderList();
+}
+
+async function saveFolder() {
+  const m = ui.folderMatches[ui.folderSel];
+  if (!m) return;
+  let text = $('folderEditor').value;
+  if (text === ui.folderShown) { $('folderEditStatus').textContent = 'Текст не изменился.'; return; }
+  if (!ui.folderCrlf) text = text.replace(/\r\n/g, '\n');
+
+  if (!confirm('Сохранить правку в файл?\n\n' + m.path + ' : строка ' + m.lineNumber)) return;
+
+  try {
+    const file = await m.handle.getFile();
+    const data = new Uint8Array(await file.arrayBuffer());
+    const replacement = Core.ENC.encode(text);
+    const updated = new Uint8Array(data.length - (m.ctxEnd - m.ctxStart) + replacement.length);
+    updated.set(data.subarray(0, m.ctxStart), 0);
+    updated.set(replacement, m.ctxStart);
+    updated.set(data.subarray(m.ctxEnd), m.ctxStart + replacement.length);
+
+    const w = await m.handle.createWritable();
+    await w.write(updated);
+    await w.close();
+
+    $('folderEditStatus').textContent = 'Записано';
+    log('папка: изменён ' + m.path);
+    setStatus('Файл сохранён');
+    runFolderSearch();
+  } catch (e) {
+    $('folderEditStatus').textContent = 'Ошибка записи';
+    log('папка: ошибка — ' + e.message);
+  }
+}
+
+$('folderPick').addEventListener('click', pickFolder);
+$('folderFind').addEventListener('click', runFolderSearch);
+$('folderQuery').addEventListener('keydown', e => { if (e.key === 'Enter') runFolderSearch(); });
+$('folderSave').addEventListener('click', saveFolder);
+$('folderAuto').addEventListener('change', () => {
+  $('folderCtx').disabled = $('folderAuto').checked;
+  if (ui.folderSel >= 0) selectFolderMatch(ui.folderSel);
+});
+$('folderCtx').addEventListener('change', () => { if (ui.folderSel >= 0) selectFolderMatch(ui.folderSel); });
+
+window.__core = Core;
+window.__ui = ui;
 </script>
 </body>
 </html>
