@@ -839,6 +839,31 @@ namespace ElectronFuseAsarTool
                 return data;
             }
         }
+
+        public int ExtractTo(string destDir, out int unpackedMissing)
+        {
+            Directory.CreateDirectory(destDir);
+            int written = 0;
+            unpackedMissing = 0;
+            for (int i = 0; i < Files.Count; i++)
+            {
+                AsarEntry e = Files[i];
+                if (e.Unpacked)
+                {
+                    string disk = Path + ".unpacked" + System.IO.Path.DirectorySeparatorChar +
+                                  e.Path.Replace('/', System.IO.Path.DirectorySeparatorChar);
+                    if (!File.Exists(disk)) { unpackedMissing++; continue; }
+                }
+                byte[] data = ReadEntry(e);
+                string rel = e.Path.Replace('/', System.IO.Path.DirectorySeparatorChar);
+                string full = System.IO.Path.Combine(destDir, rel);
+                string dir = System.IO.Path.GetDirectoryName(full);
+                if (dir.Length > 0) Directory.CreateDirectory(dir);
+                File.WriteAllBytes(full, data);
+                written++;
+            }
+            return written;
+        }
     }
 
     sealed class MatchHit
@@ -2381,14 +2406,15 @@ namespace ElectronFuseAsarTool
             searchPage.Padding = new Padding(10);
             TableLayoutPanel searchGrid = new TableLayoutPanel();
             searchGrid.Dock = DockStyle.Top;
-            searchGrid.Height = 74;
+            searchGrid.Height = 110;
             searchGrid.ColumnCount = 4;
-            searchGrid.RowCount = 2;
+            searchGrid.RowCount = 3;
             searchGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 84));
             searchGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             searchGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 186));
             searchGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 104));
             searchGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 92));
+            searchGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
             searchGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
             searchGrid.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
 
@@ -2450,6 +2476,14 @@ namespace ElectronFuseAsarTool
             filesButton.Margin = new Padding(4, 2, 0, 2);
             filesButton.Click += delegate { ShowFileList(); };
             searchGrid.Controls.Add(filesButton, 4, 1);
+
+            Button extractButton = new Button();
+            extractButton.Text = "Извлечь в папку app";
+            extractButton.Dock = DockStyle.Fill;
+            extractButton.Margin = new Padding(0, 2, 0, 2);
+            extractButton.Click += delegate { ExtractAsarToApp(); };
+            searchGrid.Controls.Add(extractButton, 2, 2);
+            searchGrid.SetColumnSpan(extractButton, 2);
 
             Panel listPanel = new Panel();
             listPanel.Dock = DockStyle.Fill;
@@ -3189,6 +3223,44 @@ namespace ElectronFuseAsarTool
             searchInfo.Text = "Файлов в архиве: " + entries.Count +
                               " (правятся файлы до " + (AsarEditor.MaxFileSize / (1024 * 1024)) + " МБ)";
             searchInfo.ForeColor = SystemColors.ControlText;
+        }
+
+        void ExtractAsarToApp()
+        {
+            if (searchArchive == null)
+            {
+                MessageBox.Show(this, "Сначала выберите asar.", "Извлечение",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            string destDir = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(searchArchive.Path)), "app");
+
+            Cursor previous = Cursor;
+            Cursor = Cursors.WaitCursor;
+            try
+            {
+                int unpackedMissing;
+                int written = searchArchive.ExtractTo(destDir, out unpackedMissing);
+
+                string note = "Извлечено файлов: " + written + " → " + destDir;
+                if (unpackedMissing > 0)
+                    note += ". Не найдено на диске unpacked-файлов: " + unpackedMissing;
+                searchInfo.Text = note;
+                searchInfo.ForeColor = SystemColors.ControlText;
+                Write("ASAR: извлечено " + written + " файлов в " + destDir +
+                      (unpackedMissing > 0 ? ", пропущено unpacked " + unpackedMissing : ""));
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, "Ошибка извлечения: " + ex.Message, "Извлечение",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+                Write("ASAR: ошибка извлечения — " + ex.Message);
+            }
+            finally
+            {
+                Cursor = previous;
+            }
         }
 
         void OnMatchSelected()
