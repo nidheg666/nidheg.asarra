@@ -1,0 +1,548 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Electron Fuses — переключатели предохранителей</title>
+<style>
+  :root {
+    --bg: #14161a;
+    --panel: #1b1f26;
+    --panel-2: #22272f;
+    --line: #2e353f;
+    --text: #e6eaf0;
+    --muted: #9099a6;
+    --accent: #9feaf9;
+    --on: #3fb950;
+    --off: #6b7280;
+    --warn: #d29922;
+    --danger: #f85149;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 32px 20px 56px;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.5 "Segoe UI", system-ui, sans-serif;
+  }
+  .wrap { max-width: 940px; margin: 0 auto; }
+  h1 { font-size: 21px; margin: 0 0 6px; font-weight: 600; letter-spacing: -.2px; }
+  .sub { color: var(--muted); margin: 0 0 24px; font-size: 13px; }
+  code { font-family: Consolas, "Cascadia Mono", monospace; font-size: 12px; color: var(--accent); }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 18px 20px;
+    margin-bottom: 16px;
+  }
+  .panel h2 {
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: .08em;
+    color: var(--muted);
+    margin: 0 0 14px;
+    font-weight: 600;
+  }
+  .row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  button {
+    font: inherit;
+    font-weight: 500;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    background: var(--panel-2);
+    color: var(--text);
+    padding: 9px 16px;
+    cursor: pointer;
+    transition: .12s;
+  }
+  button:hover:not(:disabled) { border-color: #46505d; background: #2a323c; }
+  button.primary { background: #1f6feb; border-color: #1f6feb; color: #fff; }
+  button.primary:hover:not(:disabled) { background: #2f7ff5; }
+  button:disabled { opacity: .4; cursor: not-allowed; }
+  .file-meta { color: var(--muted); font-size: 13px; word-break: break-all; }
+  .file-meta b { color: var(--text); font-weight: 600; }
+  .facts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 10px;
+    margin-top: 16px;
+  }
+  .fact {
+    background: var(--panel-2);
+    border-radius: 8px;
+    padding: 10px 12px;
+  }
+  .fact span { display: block; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
+  .fact strong { font-family: Consolas, monospace; font-size: 13px; font-weight: 500; }
+  .hex {
+    margin-top: 14px;
+    background: #0f1115;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 12px 14px;
+    font-family: Consolas, "Cascadia Mono", monospace;
+    font-size: 12px;
+    color: #b9c2ce;
+    overflow-x: auto;
+    white-space: pre;
+  }
+  .hex .hl { color: var(--accent); }
+  .hex .hl2 { color: var(--warn); }
+  .fuse {
+    display: flex;
+    gap: 16px;
+    align-items: flex-start;
+    padding: 14px 0;
+    border-top: 1px solid var(--line);
+  }
+  .fuse:first-of-type { border-top: none; padding-top: 2px; }
+  .fuse-info { flex: 1; min-width: 0; }
+  .fuse-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 3px; }
+  .fuse-name { font-family: Consolas, monospace; font-size: 13px; font-weight: 600; }
+  .badge {
+    font-size: 10px;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    padding: 2px 7px;
+    border-radius: 20px;
+    border: 1px solid currentColor;
+    opacity: .95;
+  }
+  .badge.on { color: var(--on); }
+  .badge.off { color: var(--off); }
+  .badge.removed { color: var(--warn); }
+  .badge.changed { color: var(--accent); background: rgba(159,234,249,.08); }
+  .fuse-desc { color: var(--muted); font-size: 12.5px; }
+  .switch { position: relative; width: 46px; height: 26px; flex: none; margin-top: 2px; }
+  .switch input { opacity: 0; width: 0; height: 0; position: absolute; }
+  .track {
+    position: absolute; inset: 0;
+    background: #39414d;
+    border-radius: 26px;
+    cursor: pointer;
+    transition: .16s;
+  }
+  .track::after {
+    content: "";
+    position: absolute;
+    width: 20px; height: 20px;
+    left: 3px; top: 3px;
+    background: #e6eaf0;
+    border-radius: 50%;
+    transition: .16s;
+  }
+  .switch input:checked + .track { background: var(--on); }
+  .switch input:checked + .track::after { transform: translateX(20px); }
+  .switch input:disabled + .track { opacity: .35; cursor: not-allowed; }
+  .note { color: var(--muted); font-size: 12.5px; margin: 0; }
+  .note strong { color: var(--text); }
+  .warn-box {
+    border-left: 3px solid var(--warn);
+    background: rgba(210,153,34,.07);
+    padding: 10px 14px;
+    border-radius: 0 8px 8px 0;
+    font-size: 12.5px;
+    color: #d8d2c4;
+    margin-top: 14px;
+  }
+  .status { font-size: 13px; min-height: 20px; }
+  .status.err { color: var(--danger); }
+  .status.ok { color: var(--on); }
+  .status.busy { color: var(--muted); }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Electron Fuses</h1>
+  <p class="sub">Переключение предохранителей прямо в бинарнике: сигнатура <code>dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX</code>, за ней версия и строка состояний. Размер файла не меняется.</p>
+
+  <div class="panel">
+    <h2>Бинарник</h2>
+    <div class="row">
+      <button id="pick" class="primary">Выбрать .exe</button>
+      <div class="file-meta" id="fileMeta">файл не выбран</div>
+    </div>
+    <div id="facts" class="facts hidden"></div>
+    <div id="hexBox" class="hex hidden"></div>
+    <div id="scanStatus" class="status" style="margin-top:12px"></div>
+  </div>
+
+  <div class="panel">
+    <h2>Предохранители</h2>
+    <div id="fuseList"></div>
+    <div class="row" style="margin-top:18px">
+      <button id="apply" class="primary" disabled>Применить в файл</button>
+      <button id="saveCopy" disabled>Сохранить копию…</button>
+      <button id="reset" disabled>Сбросить изменения</button>
+    </div>
+    <div id="applyStatus" class="status" style="margin-top:12px"></div>
+    <div class="warn-box">
+      Правка байтов ломает цифровую подпись Authenticode: Windows может предупредить SmartScreen, антивирус — ругнуться на изменённый файл. Делайте это на своих сборках и храните исходник рядом.
+    </div>
+  </div>
+</div>
+
+<script>
+const SENTINEL = 'dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX';
+const SENTINEL_BYTES = Array.from(new TextEncoder().encode(SENTINEL));
+const ST_DISABLE = 0x30;
+const ST_ENABLE = 0x31;
+const ST_REMOVED = 0x72;
+const ST_INHERIT = 0x90;
+const WIRE_VERSION_V1 = 0x01;
+const CHUNK = 4 * 1024 * 1024;
+
+const FUSES = [
+  { name: 'RunAsNode', desc: 'Разрешает запускать бинарник как обычный Node.js (ELECTRON_RUN_AS_NODE). Включённый предохранитель позволяет исполнить произвольный JS в контексте приложения — выключение усиливает защиту.' },
+  { name: 'EnableCookieEncryption', desc: 'Шифрует cookies на диске ключами ОС. Включение усиливает защиту.' },
+  { name: 'EnableNodeOptionsEnvironmentVariable', desc: 'Разрешает переменную окружения NODE_OPTIONS. Включение ослабляет защиту: через неё можно подгрузить свой код.' },
+  { name: 'EnableNodeCliInspectArguments', desc: 'Разрешает аргументы --inspect, --inspect-brk и подобные. Включение ослабляет защиту (отладчик и произвольный код).' },
+  { name: 'EnableEmbeddedAsarIntegrityValidation', desc: 'Проверка целостности app.asar по зашитым в бинарник хешам. На практике работает на macOS; включение усиливает защиту.' },
+  { name: 'OnlyLoadAppFromAsar', desc: 'Загружать приложение только из app.asar и игнорировать распакованную папку app. Работает в связке с проверкой целостности.' },
+  { name: 'LoadBrowserProcessSpecificV8Snapshot', desc: 'Браузерный процесс берёт browser_v8_context_snapshot.bin вместо общего снапшота. Вопрос архитектуры снапшота, не модель безопасности.' },
+  { name: 'GrantFileProtocolExtraPrivileges', desc: 'Даёт file:// расширенные привилегии (fetch к file:// и обход части ограничений). Выключение усиливает защиту, но может сломать приложение, рассчитанное на старое поведение.' },
+  { name: 'WasmTrapHandlers', desc: 'Аппаратные обработчики ловушек WebAssembly. На модель безопасности напрямую не влияет.' }
+];
+
+const el = (id) => document.getElementById(id);
+let handle = null;
+let file = null;
+let positions = [];
+let wireVersion = 0;
+let wireLength = 0;
+let original = [];
+let wanted = [];
+
+function findSentinels(buf, offset, out) {
+  const first = SENTINEL_BYTES[0];
+  const n = SENTINEL_BYTES.length;
+  let i = 0;
+  while (i <= buf.length - n) {
+    if (buf[i] !== first) { i++; continue; }
+    let ok = true;
+    for (let k = 1; k < n; k++) {
+      if (buf[i + k] !== SENTINEL_BYTES[k]) { ok = false; break; }
+    }
+    if (ok) { out.push(offset + i); i += n; } else { i++; }
+  }
+}
+
+async function scanFile(f) {
+  const out = [];
+  const overlap = SENTINEL_BYTES.length - 1;
+  for (let start = 0; start < f.size; start += CHUNK) {
+    const end = Math.min(start + CHUNK + overlap, f.size);
+    const buf = new Uint8Array(await f.slice(start, end).arrayBuffer());
+    findSentinels(buf, start, out);
+  }
+  return out.sort((a, b) => a - b);
+}
+
+async function readWire(f, pos) {
+  const head = new Uint8Array(await f.slice(pos + SENTINEL_BYTES.length, pos + SENTINEL_BYTES.length + 2).arrayBuffer());
+  if (head.length < 2) throw new Error('Заголовок fuse wire обрезан: файл слишком короткий.');
+  const version = head[0];
+  const length = head[1];
+  if (length === 0 || length > 64) throw new Error('Неправдоподобная длина fuse wire: ' + length + '. Это не похоже на Electron-бинарник.');
+  const wirePos = pos + SENTINEL_BYTES.length + 2;
+  const data = new Uint8Array(await f.slice(wirePos, wirePos + length).arrayBuffer());
+  if (data.length < length) throw new Error('Fuse wire обрезан файлом.');
+  return { version, length, data, wirePos };
+}
+
+function stateLabel(b) {
+  if (b === ST_ENABLE) return 'включён';
+  if (b === ST_DISABLE) return 'выключен';
+  if (b === ST_REMOVED) return 'удалён';
+  if (b === ST_INHERIT) return 'inherit';
+  return '0x' + b.toString(16);
+}
+
+function renderFuses() {
+  const list = el('fuseList');
+  list.innerHTML = '';
+  FUSES.forEach((fuse, i) => {
+    const available = i < wireLength;
+    const cur = available ? original[i] : null;
+    const isRemoved = cur === ST_REMOVED || cur === ST_INHERIT;
+    const changed = available && !isRemoved && (wanted[i] === ST_ENABLE) !== (cur === ST_ENABLE);
+
+    const row = document.createElement('div');
+    row.className = 'fuse';
+
+    const info = document.createElement('div');
+    info.className = 'fuse-info';
+
+    const title = document.createElement('div');
+    title.className = 'fuse-title';
+    const name = document.createElement('span');
+    name.className = 'fuse-name';
+    name.textContent = fuse.name;
+    title.appendChild(name);
+
+    const badge = document.createElement('span');
+    badge.className = 'badge ' + (!available ? 'off' : cur === ST_ENABLE ? 'on' : isRemoved ? 'removed' : 'off');
+    badge.textContent = available ? stateLabel(cur) : 'нет в этой версии';
+    title.appendChild(badge);
+
+    if (changed) {
+      const ch = document.createElement('span');
+      ch.className = 'badge changed';
+      ch.textContent = 'будет ' + (wanted[i] === ST_ENABLE ? 'включён' : 'выключен');
+      title.appendChild(ch);
+    }
+    info.appendChild(title);
+
+    const desc = document.createElement('div');
+    desc.className = 'fuse-desc';
+    desc.textContent = fuse.desc;
+    info.appendChild(desc);
+    row.appendChild(info);
+
+    const sw = document.createElement('label');
+    sw.className = 'switch';
+    const input = document.createElement('input');
+    input.type = 'checkbox';
+    input.checked = available ? wanted[i] === ST_ENABLE : false;
+    input.disabled = !available || isRemoved;
+    input.addEventListener('change', () => {
+      wanted[i] = input.checked ? ST_ENABLE : ST_DISABLE;
+      queueMicrotask(() => { renderFuses(); updateButtons(); });
+    });
+    const track = document.createElement('span');
+    track.className = 'track';
+    sw.appendChild(input);
+    sw.appendChild(track);
+    row.appendChild(sw);
+
+    list.appendChild(row);
+  });
+}
+
+function hasChanges() {
+  for (let i = 0; i < wireLength; i++) {
+    if (original[i] === ST_REMOVED || original[i] === ST_INHERIT) continue;
+    if (wanted[i] !== original[i]) return true;
+  }
+  return false;
+}
+
+function updateButtons() {
+  const ready = positions.length > 0 && wireLength > 0;
+  el('apply').disabled = !ready || !hasChanges();
+  el('saveCopy').disabled = !ready;
+  el('reset').disabled = !ready || !hasChanges();
+}
+
+function renderHex(f, info) {
+  const box = el('hexBox');
+  return Promise.resolve().then(async () => {
+    const start = Math.max(0, info.pos);
+    const len = SENTINEL_BYTES.length + 2 + wireLength + 12;
+    const bytes = new Uint8Array(await f.slice(start, start + len).arrayBuffer());
+    const rows = [];
+    const sentinelEnd = SENTINEL_BYTES.length + 2;
+    const chunk = 32;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      const slice = bytes.subarray(i, Math.min(i + chunk, bytes.length));
+      const text = Array.from(slice).map((b, j) => {
+        const abs = i + j;
+        const hex = b.toString(16).padStart(2, '0');
+        if (abs >= sentinelEnd) return '<span class="hl">' + hex + '</span>';
+        return hex;
+      }).join(' ');
+      const ascii = Array.from(slice).map((b) => (b >= 0x20 && b < 0x7f ? String.fromCharCode(b) : '·')).join('');
+      const off = (start + i).toString(16).toUpperCase().padStart(8, '0');
+      rows.push('<span style="color:#5b6674">' + off + '</span>  <span style="display:inline-block;width:99ch">' + text + '</span><span style="color:#7d8797">' + ascii + '</span>');
+    }
+    box.innerHTML = rows.join('\n');
+    box.classList.remove('hidden');
+  });
+}
+
+async function loadFile(fh) {
+  handle = fh || null;
+  el('fuseList').innerHTML = '';
+  el('facts').classList.add('hidden');
+  el('hexBox').classList.add('hidden');
+  el('apply').disabled = true;
+  el('saveCopy').disabled = true;
+  el('reset').disabled = true;
+  setStatus('scanStatus', 'Читаю файл и ищу сигнатуру…', 'busy');
+
+  file = fh ? await fh.getFile() : fh;
+  const name = file.name;
+  el('fileMeta').innerHTML = '<b>' + name + '</b> · ' + (file.size / 1048576).toFixed(1) + ' МБ';
+
+  try {
+    positions = await scanFile(file);
+    if (positions.length === 0) {
+      setStatus('scanStatus', 'Сигнатура не найдена. Это не Electron 12+ или не исполняемый файл.', 'err');
+      return;
+    }
+    const info = await readWire(file, positions[0]);
+    if (info.version !== WIRE_VERSION_V1) {
+      setStatus('scanStatus', 'Неизвестная версия fuse wire: 0x' + info.version.toString(16) + '. Ожидалась версия 1.', 'err');
+      return;
+    }
+    wireVersion = info.version;
+    wireLength = info.length;
+    original = Array.from(info.data);
+    wanted = original.slice();
+
+    const facts = el('facts');
+    facts.innerHTML = '';
+    const add = (label, value) => {
+      const d = document.createElement('div');
+      d.className = 'fact';
+      d.innerHTML = '<span>' + label + '</span><strong>' + value + '</strong>';
+      facts.appendChild(d);
+    };
+    add('Сигнатур найдено', String(positions.length));
+    add('Смещение', '0x' + positions[0].toString(16).toUpperCase());
+    add('Версия wire', String(wireVersion));
+    add('Предохранителей', String(wireLength));
+    facts.classList.remove('hidden');
+
+    await renderHex(file, { pos: positions[0] });
+    renderFuses();
+    updateButtons();
+
+    const msg = positions.length > 1
+      ? 'Найдено ' + positions.length + ' копии сигнатуры — изменения будут записаны во все.'
+      : 'Fuse wire прочитан. Переключайте и применяйте.';
+    setStatus('scanStatus', msg, 'ok');
+  } catch (e) {
+    setStatus('scanStatus', 'Ошибка: ' + e.message, 'err');
+  }
+}
+
+function setStatus(id, text, cls) {
+  const node = el(id);
+  node.textContent = text;
+  node.className = 'status' + (cls ? ' ' + cls : '');
+}
+
+async function apply(fh) {
+  if (!fh) {
+    setStatus('applyStatus', 'Сначала выберите файл заново: запись требует доступа, выданного через диалог.', 'err');
+    return;
+  }
+  el('apply').disabled = true;
+  el('saveCopy').disabled = true;
+  el('reset').disabled = true;
+  setStatus('applyStatus', 'Записываю байты…', 'busy');
+  try {
+    const current = await fh.getFile();
+    const writable = await fh.createWritable({ keepExistingData: true });
+    try {
+      for (const pos of positions) {
+        const info = await readWire(current, pos);
+        if (info.length !== wireLength) throw new Error('Длина fuse wire изменилась между чтением и записью.');
+        const next = Array.from(info.data);
+        for (let i = 0; i < wireLength; i++) {
+          if (next[i] === ST_REMOVED || next[i] === ST_INHERIT) continue;
+          if (wanted[i] !== original[i]) next[i] = wanted[i];
+        }
+        await writable.write({ type: 'write', position: info.wirePos, data: new Uint8Array(next) });
+      }
+    } finally {
+      await writable.close();
+    }
+
+    const check = await fh.getFile();
+    const fresh = [];
+    for (const pos of positions) fresh.push(await readWire(check, pos));
+    const ok = fresh.every((w) => {
+      for (let i = 0; i < wireLength; i++) {
+        if (original[i] === ST_REMOVED || original[i] === ST_INHERIT) continue;
+        if (w[i].data[i] !== wanted[i]) return false;
+      }
+      return true;
+    });
+
+    file = check;
+    positions = [];
+    await loadFile(fh);
+    setStatus('applyStatus', ok ? 'Готово: байты записаны и перечитаны с диска, размер файла прежний.' : 'Запись прошла, но проверка чтением не совпала. Проверьте файл вручную.', ok ? 'ok' : 'err');
+  } catch (e) {
+    setStatus('applyStatus', 'Не удалось записать: ' + e.message, 'err');
+    updateButtons();
+  }
+}
+
+async function saveCopy(fh) {
+  if (!fh) return;
+  setStatus('applyStatus', 'Сохраняю копию…', 'busy');
+  try {
+    const name = file.name.replace(/\.exe$/i, '');
+    const dest = await window.showSaveFilePicker({
+      suggestedName: name + '-patched.exe',
+      types: [{ description: 'Исполняемый файл', accept: { 'application/octet-stream': ['.exe'] } }]
+    });
+    const w = await dest.createWritable();
+    const source = await fh.getFile();
+    const step = 8 * 1024 * 1024;
+
+    const regions = [];
+    for (const pos of positions) {
+      const info = await readWire(source, pos);
+      const next = Array.from(info.data);
+      for (let i = 0; i < wireLength; i++) {
+        if (next[i] === ST_REMOVED || next[i] === ST_INHERIT) continue;
+        if (wanted[i] !== original[i]) next[i] = wanted[i];
+      }
+      regions.push({ start: info.wirePos, bytes: new Uint8Array(next) });
+    }
+
+    for (let start = 0; start < source.size; start += step) {
+      const end = Math.min(start + step, source.size);
+      const chunk = new Uint8Array(await source.slice(start, end).arrayBuffer());
+      for (const r of regions) {
+        const from = Math.max(start, r.start);
+        const to = Math.min(end, r.start + r.bytes.length);
+        for (let p = from; p < to; p++) chunk[p - start] = r.bytes[p - r.start];
+      }
+      await w.write(chunk);
+    }
+    await w.close();
+    setStatus('applyStatus', 'Копия сохранена. Исходный файл не тронут.', 'ok');
+    updateButtons();
+  } catch (e) {
+    if (e.name === 'AbortError') { setStatus('applyStatus', 'Сохранение отменено.', ''); updateButtons(); return; }
+    setStatus('applyStatus', 'Не удалось сохранить копию: ' + e.message, 'err');
+    updateButtons();
+  }
+}
+
+el('pick').addEventListener('click', async () => {
+  if (!window.showOpenFilePicker) {
+    setStatus('scanStatus', 'Этот браузер не даёт доступ к записи файлов. Откройте файл в Chrome или Edge.', 'err');
+    return;
+  }
+  try {
+    const [fh] = await window.showOpenFilePicker({
+      multiple: false,
+      types: [{ description: 'Исполняемый файл', accept: { 'application/octet-stream': ['.exe', '.dll', '.app'] } }]
+    });
+    await loadFile(fh);
+  } catch (e) {
+    if (e.name !== 'AbortError') setStatus('scanStatus', 'Не удалось открыть: ' + e.message, 'err');
+  }
+});
+
+el('apply').addEventListener('click', () => apply(handle));
+el('saveCopy').addEventListener('click', () => saveCopy(handle));
+el('reset').addEventListener('click', () => {
+  wanted = original.slice();
+  renderFuses();
+  updateButtons();
+  setStatus('applyStatus', 'Изменения сброшены.', '');
+});
+
+window.__fuses = { findSentinels, scanFile, readWire, SENTINEL_BYTES, ST_ENABLE, ST_DISABLE, WIRE_VERSION_V1 };
+</script>
+</body>
+</html>
